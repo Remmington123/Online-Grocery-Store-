@@ -195,6 +195,62 @@ describe("Deliver for Me", () => {
   });
 });
 
+describe("Groceryy credit", () => {
+  it("pays an order entirely from credit, without staff confirmation", async () => {
+    const credit = await walletBalance();
+    expect(credit).toBeGreaterThan(1000); // earlier tests left credit
+    const { id } = ok(
+      await call("POST", "/orders", customer, { service: "DELIVER", pickupName: "Pharmacy", pickupAddress: "Avondale shops", packageDesc: "Small bag", addressId }),
+      201,
+    );
+    const before = ok(await call("GET", `/orders/${id}`, customer));
+    if (before.totalMinor > credit) return; // not enough credit in this database to exercise the full path
+    const o = ok(await call("POST", `/orders/${id}/pay-with-credit`, customer));
+    expect(o.status).toBe("AWAITING_PICKUP");
+    expect(o.payments[0]).toMatchObject({ provider: "wallet", status: "CONFIRMED", amountMinor: o.totalMinor });
+    expect(await walletBalance()).toBe(credit - o.totalMinor);
+    expect((await call("POST", `/orders/${id}/pay-with-credit`, customer)).status).toBe(409);
+    ok(await call("POST", `/orders/${id}/cancel`, customer, { reason: "test" })); // money goes back
+    expect(await walletBalance()).toBe(credit);
+  });
+
+  it("uses credit for part of a deposit and the rest by EcoCash; cancelling returns only what was paid", async () => {
+    const credit = await walletBalance();
+    const budget = credit + 2000; // more than the credit covers
+    const { id } = ok(
+      await call("POST", "/orders", customer, { service: "ANYWHERE", storeName: "TM Pick n Pay", storeArea: "Avondale", addressId, budgetMinor: budget, items: [{ name: "Big shop" }] }),
+      201,
+    );
+    let o = ok(await call("POST", `/orders/${id}/pay-with-credit`, customer));
+    expect(o.status).toBe("AWAITING_PAYMENT");
+    expect(o.paymentInstructions.paidMinor).toBe(credit);
+    expect(o.paymentInstructions.remainingMinor).toBe(o.totalMinor - credit);
+    expect(await walletBalance()).toBe(0);
+    expect((await call("POST", `/orders/${id}/pay-with-credit`, customer)).status).toBe(400); // nothing left to use
+
+    o = ok(await call("POST", `/orders/${id}/payments`, customer, { method: "ecocash", payerPhone: "0770000010", customerRef: "PART-1" }), 201);
+    expect(o.payments.find((p: { status: string }) => p.status === "PENDING").amountMinor).toBe(o.totalMinor - credit);
+
+    o = ok(await call("POST", `/orders/${id}/cancel`, customer, { reason: "too expensive" }));
+    expect(o.status).toBe("CANCELLED");
+    expect(await walletBalance()).toBe(credit);
+  });
+
+  it("completes a deposit made of credit plus a confirmed EcoCash payment", async () => {
+    const credit = await walletBalance();
+    const { id } = ok(
+      await call("POST", "/orders", customer, { service: "ANYWHERE", storeName: "Spar", storeArea: "Avondale", addressId, budgetMinor: credit + 1000, items: [{ name: "Eggs" }] }),
+      201,
+    );
+    ok(await call("POST", `/orders/${id}/pay-with-credit`, customer));
+    const o = await payAndConfirm(id);
+    expect(o.status).toBe("FUNDED");
+    expect(o.payments.filter((p: { status: string }) => p.status === "CONFIRMED").reduce((s: number, p: { amountMinor: number }) => s + p.amountMinor, 0)).toBe(o.totalMinor);
+    ok(await call("POST", `/admin/orders/${id}/cancel`, admin, { reason: "test cleanup" }));
+    expect(await walletBalance()).toBe(o.totalMinor);
+  });
+});
+
 describe("money dashboard", () => {
   it("is admin-only and the ledger always balances", async () => {
     expect((await call("GET", "/admin/money", support)).status).toBe(403);

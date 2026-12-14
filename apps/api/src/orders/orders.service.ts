@@ -151,24 +151,100 @@ export class OrdersService {
     });
   }
 
+  /** What the customer still owes right now, and for what. Payments can arrive in parts (credit + EcoCash). */
+  async due(tx: Tx | PrismaService, order: { id: string; status: string; totalMinor: number; topUpMinor: number | null }) {
+    const purpose = order.status === "AWAITING_PAYMENT" ? ("DEPOSIT" as const) : order.status === "TOP_UP_REQUIRED" ? ("TOP_UP" as const) : null;
+    if (!purpose) return null;
+    const required = purpose === "DEPOSIT" ? order.totalMinor : order.topUpMinor ?? 0;
+    const paid = await tx.payment.aggregate({ where: { orderId: order.id, purpose, status: "CONFIRMED" }, _sum: { amountMinor: true } });
+    return { purpose, requiredMinor: required, paidMinor: paid._sum.amountMinor ?? 0, remainingMinor: Math.max(0, required - (paid._sum.amountMinor ?? 0)) };
+  }
+
   /** Customer says they've paid (manual provider) — or, with an online provider later, starts the payment. */
   async submitPayment(user: AuthUser, orderId: string, input: z.output<typeof submitPaymentSchema>) {
     const order = await this.loadFor(user, orderId);
     if (order.customerId !== user.id) throw new ForbiddenException();
-    const purpose = order.status === "AWAITING_PAYMENT" ? "DEPOSIT" : order.status === "TOP_UP_REQUIRED" ? "TOP_UP" : null;
-    if (!purpose) throw new ConflictException("This order doesn't need a payment right now.");
-    const amountMinor = purpose === "DEPOSIT" ? order.totalMinor : order.topUpMinor!;
+    const due = await this.due(this.prisma, order);
+    if (!due || due.remainingMinor === 0) throw new ConflictException("This order doesn't need a payment right now.");
+    const { purpose, remainingMinor: amountMinor } = due;
 
     await this.prisma.$transaction(async (tx) => {
       const pending = await tx.payment.findFirst({ where: { orderId, purpose, status: "PENDING" } });
-      const data = { method: input.method, payerPhone: input.payerPhone, customerRef: input.customerRef };
+      const data = { method: input.method, payerPhone: input.payerPhone, customerRef: input.customerRef, amountMinor };
       const payment = pending
         ? await tx.payment.update({ where: { id: pending.id }, data }) // re-submitting just corrects the reference
-        : await tx.payment.create({ data: { orderId, purpose, provider: this.provider.code, currency: order.currency, amountMinor, ...data } });
+        : await tx.payment.create({ data: { orderId, purpose, provider: this.provider.code, currency: order.currency, ...data } });
       await tx.paymentEvent.create({ data: { paymentId: payment.id, source: "CUSTOMER", payload: data } });
       if (!pending) await this.event(tx, orderId, "PAYMENT_SUBMITTED", `Payment of ${formatMoney(amountMinor, order.currency)} submitted (ref ${input.customerRef}). We're checking it.`, user.id);
     });
     return this.load(orderId);
+  }
+
+  /** Use Groceryy credit (wallet) for as much of the amount due as it covers. */
+  async payWithCredit(user: AuthUser, orderId: string) {
+    const order = await this.loadFor(user, orderId);
+    if (order.customerId !== user.id) throw new ForbiddenException();
+    await this.prisma.$transaction(async (tx) => {
+      // Serialise wallet spending per customer so two taps can't spend the same credit twice.
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${"wallet:" + user.id}))`;
+      const fresh = await tx.order.findUniqueOrThrow({ where: { id: orderId } });
+      const due = await this.due(tx, fresh);
+      if (!due || due.remainingMinor === 0) throw new ConflictException("This order doesn't need a payment right now.");
+      const balance = -(await this.ledger.balance(acct.wallet(user.id, fresh.currency), tx));
+      const use = Math.min(balance, due.remainingMinor);
+      if (use <= 0) throw new BadRequestException("You don't have any Groceryy credit.");
+      const payment = await tx.payment.create({
+        data: { orderId, purpose: due.purpose, provider: "wallet", method: "credit", currency: fresh.currency, amountMinor: use, status: "CONFIRMED", confirmedAt: new Date(), providerRef: "wallet" },
+      });
+      await tx.paymentEvent.create({ data: { paymentId: payment.id, source: "CUSTOMER", payload: { action: "credit", amountMinor: use } } });
+      // A manual payment already submitted now only needs to cover what's left.
+      await tx.payment.updateMany({ where: { orderId, purpose: due.purpose, status: "PENDING" }, data: { amountMinor: due.remainingMinor - use } });
+      await tx.payment.updateMany({ where: { orderId, purpose: due.purpose, status: "PENDING", amountMinor: 0 }, data: { status: "CANCELLED" } });
+      await this.event(tx, orderId, "CREDIT_USED", `${formatMoney(use, fresh.currency)} of your Groceryy credit used.`, user.id);
+      await this.applyPayment(tx, fresh, payment, user.id);
+    });
+    return this.load(orderId);
+  }
+
+  /**
+   * Record a confirmed payment in the ledger and move the order on once the amount due is fully paid.
+   * Money first lands in "deposits held"; fees are recognised as revenue only when the deposit is complete.
+   */
+  private async applyPayment(
+    tx: Tx,
+    o: { id: string; code: string; service: string; status: string; currency: "USD" | "ZWG"; customerId: string; totalMinor: number; topUpMinor: number | null; feesMinor: number },
+    payment: { id: string; purpose: "DEPOSIT" | "TOP_UP"; provider: string; amountMinor: number },
+    actorId: string,
+  ) {
+    const source = payment.provider === "wallet" ? acct.wallet(o.customerId, o.currency) : acct.cash(o.currency);
+    await this.ledger.post(tx, {
+      type: "PAYMENT", orderId: o.id, memo: `${payment.purpose === "DEPOSIT" ? "Deposit" : "Top-up"} for ${o.code} (${payment.provider})`,
+      createdBy: actorId, idemKey: `payment:${payment.id}`, currency: o.currency,
+      lines: [
+        { account: source, amountMinor: payment.amountMinor },
+        { account: acct.held(o.currency), amountMinor: -payment.amountMinor },
+      ],
+    });
+    const due = await this.due(tx, o);
+    if (!due || due.remainingMinor > 0) {
+      if (due) await this.event(tx, o.id, "PART_PAID", `${formatMoney(due.paidMinor, o.currency)} received. ${formatMoney(due.remainingMinor, o.currency)} still to pay.`, actorId);
+      return;
+    }
+    if (payment.purpose === "DEPOSIT") {
+      await this.ledger.post(tx, {
+        type: "FEES", orderId: o.id, memo: `Fees for ${o.code}`, createdBy: actorId, idemKey: `fees:${o.id}`, currency: o.currency,
+        lines: [
+          { account: acct.held(o.currency), amountMinor: o.feesMinor },
+          { account: acct.fees(o.currency), amountMinor: -o.feesMinor },
+        ],
+      });
+      const next: OrderStatus = o.service === "DELIVER" ? "AWAITING_PICKUP" : "FUNDED";
+      await this.transition(tx, o.id, ["AWAITING_PAYMENT"], next);
+      await this.event(tx, o.id, "PAID", o.service === "DELIVER" ? "Payment confirmed. We're arranging a driver." : "Payment confirmed. We're assigning your personal shopper.", actorId);
+    } else {
+      await this.transition(tx, o.id, ["TOP_UP_REQUIRED"], "AWAITING_PICKUP");
+      await this.event(tx, o.id, "TOP_UP_PAID", "Top-up received. Your groceries are ready to be delivered.", actorId);
+    }
   }
 
   async decideSubstitution(user: AuthUser, orderId: string, itemId: string, approve: boolean) {
@@ -196,9 +272,21 @@ export class OrdersService {
     if (order.customerId !== user.id && !staff) throw new ForbiddenException();
     await this.prisma.$transaction(async (tx) => {
       if (order.status === "AWAITING_PAYMENT") {
-        await this.transition(tx, orderId, ["AWAITING_PAYMENT"], "CANCELLED", { cancelReason: reason });
+        // Part-paid (e.g. some credit used): give back what was received.
+        const paid = (await this.due(tx, order))?.paidMinor ?? 0;
+        await this.transition(tx, orderId, ["AWAITING_PAYMENT"], "CANCELLED", { cancelReason: reason, creditedMinor: paid || null });
         await tx.payment.updateMany({ where: { orderId, status: "PENDING" }, data: { status: "CANCELLED" } });
-        await this.event(tx, orderId, "CANCELLED", "Order cancelled.", user.id);
+        if (paid > 0) {
+          await this.ledger.post(tx, {
+            type: "CANCEL_CREDIT", orderId, memo: `Cancelled ${order.code}: part payment back to wallet`, createdBy: user.id,
+            idemKey: `cancel:${orderId}`, currency: order.currency,
+            lines: [
+              { account: acct.held(order.currency), amountMinor: paid },
+              { account: acct.wallet(order.customerId, order.currency), amountMinor: -paid },
+            ],
+          });
+        }
+        await this.event(tx, orderId, "CANCELLED", paid > 0 ? `Order cancelled. ${formatMoney(paid, order.currency)} returned to your Groceryy credit.` : "Order cancelled.", user.id);
         return;
       }
       if (order.status === "FUNDED" || (order.service === "DELIVER" && order.status === "AWAITING_PICKUP")) {
@@ -234,30 +322,7 @@ export class OrdersService {
       });
       if (r.count !== 1) throw new ConflictException("This payment was already handled.");
       await tx.paymentEvent.create({ data: { paymentId, source: "ADMIN", payload: { action: "confirm", providerRef } } });
-
-      if (payment.purpose === "DEPOSIT") {
-        await this.ledger.post(tx, {
-          type: "PAYMENT", orderId: o.id, memo: `Deposit for ${o.code}`, createdBy: admin.id, idemKey: `payment:${paymentId}`, currency: o.currency,
-          lines: [
-            { account: acct.cash(o.currency), amountMinor: payment.amountMinor },
-            { account: acct.held(o.currency), amountMinor: -(o.goodsMinor + o.bufferMinor) },
-            { account: acct.fees(o.currency), amountMinor: -o.feesMinor },
-          ],
-        });
-        const next: OrderStatus = o.service === "DELIVER" ? "AWAITING_PICKUP" : "FUNDED";
-        await this.transition(tx, o.id, ["AWAITING_PAYMENT"], next);
-        await this.event(tx, o.id, "PAID", o.service === "DELIVER" ? "Payment confirmed. We're arranging a driver." : "Payment confirmed. We're assigning your personal shopper.", admin.id);
-      } else {
-        await this.ledger.post(tx, {
-          type: "PAYMENT", orderId: o.id, memo: `Top-up for ${o.code}`, createdBy: admin.id, idemKey: `payment:${paymentId}`, currency: o.currency,
-          lines: [
-            { account: acct.cash(o.currency), amountMinor: payment.amountMinor },
-            { account: acct.held(o.currency), amountMinor: -payment.amountMinor },
-          ],
-        });
-        await this.transition(tx, o.id, ["TOP_UP_REQUIRED"], "AWAITING_PICKUP");
-        await this.event(tx, o.id, "TOP_UP_PAID", "Top-up received. Your groceries are ready to be delivered.", admin.id);
-      }
+      await this.applyPayment(tx, o, payment, admin.id);
       await this.audit.log({ actorId: admin.id, action: "payment.confirm", entityType: "payment", entityId: paymentId, after: { providerRef, amountMinor: payment.amountMinor, order: o.code }, ip }, tx);
     });
     return this.load(o.id);

@@ -43,10 +43,10 @@ export default async function AdminOrderPage({ params }: PageProps<"/admin/order
                 <li key={p.id} className="py-3">
                   <div className="flex flex-wrap items-center gap-2">
                     <strong>{p.purpose === "DEPOSIT" ? "Deposit" : "Top-up"} {m(p.amountMinor)}</strong>
-                    <span className="text-stone-500">via {PAYMENT_METHOD_LABELS[p.method as PaymentMethod] ?? p.method} from {p.payerPhone}</span>
+                    <span className="text-stone-500">{p.method === "credit" ? "from Groceryy credit" : `via ${PAYMENT_METHOD_LABELS[p.method as PaymentMethod] ?? p.method} from ${p.payerPhone}`}</span>
                     <span className={`pill ml-auto ${p.status === "CONFIRMED" ? "bg-emerald-100 text-emerald-900" : p.status === "PENDING" ? "bg-amber-100 text-amber-900" : "bg-stone-200"}`}>{p.status}</span>
                   </div>
-                  <p className="mt-1 text-stone-600">Customer&apos;s reference: <code>{p.customerRef}</code>{p.providerRef && <> · confirmed as <code>{p.providerRef}</code></>}</p>
+                  {p.method !== "credit" && <p className="mt-1 text-stone-600">Customer&apos;s reference: <code>{p.customerRef}</code>{p.providerRef && <> · confirmed as <code>{p.providerRef}</code></>}</p>}
                   {p.status === "PENDING" && <PaymentReview paymentId={p.id} customerRef={p.customerRef ?? ""} amount={m(p.amountMinor)} />}
                 </li>
               ))}

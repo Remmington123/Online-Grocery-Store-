@@ -33,11 +33,18 @@ function view(o: FullOrder, audience: "customer" | "staff", instructions?: unkno
 @Controller("orders")
 @Roles("customer")
 export class CustomerOrdersController {
-  constructor(private readonly orders: OrdersService) {}
+  constructor(
+    private readonly orders: OrdersService,
+    private readonly prisma: PrismaService,
+  ) {}
 
-  private instructions(o: FullOrder) {
-    const due = o.status === "AWAITING_PAYMENT" ? o.totalMinor : o.status === "TOP_UP_REQUIRED" ? o.topUpMinor : null;
-    return due ? this.orders.provider.instructions({ orderCode: o.code, amountMinor: due, currency: o.currency, method: "ecocash" }) : null;
+  private async instructions(o: FullOrder) {
+    const due = await this.orders.due(this.prisma, o);
+    if (!due || due.remainingMinor === 0) return null;
+    return {
+      ...this.orders.provider.instructions({ orderCode: o.code, amountMinor: due.remainingMinor, currency: o.currency, method: "ecocash" }),
+      ...due,
+    };
   }
 
   @Post()
@@ -54,13 +61,20 @@ export class CustomerOrdersController {
   @Get(":id")
   async get(@Param("id", ParseUUIDPipe) id: string, @CurrentUser() me: AuthUser) {
     const o = await this.orders.loadFor(me, id);
-    return view(o, o.customerId === me.id ? "customer" : "staff", this.instructions(o));
+    return view(o, o.customerId === me.id ? "customer" : "staff", await this.instructions(o));
   }
 
   @Post(":id/payments")
   async pay(@Param("id", ParseUUIDPipe) id: string, @Body() body: unknown, @CurrentUser() me: AuthUser) {
     const o = await this.orders.submitPayment(me, id, parse(submitPaymentSchema, body));
-    return view(o, "customer", this.instructions(o));
+    return view(o, "customer", await this.instructions(o));
+  }
+
+  @Post(":id/pay-with-credit")
+  @HttpCode(200)
+  async payWithCredit(@Param("id", ParseUUIDPipe) id: string, @CurrentUser() me: AuthUser) {
+    const o = await this.orders.payWithCredit(me, id);
+    return view(o, "customer", await this.instructions(o));
   }
 
   @Post(":id/items/:itemId/decision")

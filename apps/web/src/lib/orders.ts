@@ -60,7 +60,7 @@ export type Order = {
   customer: { id: string; name: string; phone: string };
   shopper: { id?: string; name: string; phone?: string } | null;
   driver: { id?: string; name: string; phone?: string } | null;
-  paymentInstructions: { headline: string; steps: string[] } | null;
+  paymentInstructions: { headline: string; steps: string[]; requiredMinor: number; paidMinor: number; remainingMinor: number } | null;
 };
 
 export type OrderSummary = Pick<Order, "id" | "code" | "service" | "status" | "pickupName" | "totalMinor" | "currency" | "createdAt">;

@@ -13,9 +13,10 @@ export const metadata: Metadata = { title: "Order" };
 export default async function OrderPage({ params }: PageProps<"/account/orders/[id]">) {
   const { id } = await params;
   const me = await requireRole(["customer"], `/account/orders/${id}`);
-  const r = await apiGet<Order>(`/orders/${id}`);
+  const [r, wallet] = await Promise.all([apiGet<Order>(`/orders/${id}`), apiGet<{ balanceMinor: number }>("/me/wallet")]);
   if (!r.ok) notFound();
   const o = r.data;
+  const credit = wallet.ok ? wallet.data.balanceMinor : 0;
   const pending = o.payments.find((p) => p.status === "PENDING");
   const needsPayment = o.status === "AWAITING_PAYMENT" || o.status === "TOP_UP_REQUIRED";
   const canCancel = o.status === "AWAITING_PAYMENT" || o.status === "FUNDED" || (o.service === "DELIVER" && o.status === "AWAITING_PICKUP");
@@ -36,7 +37,22 @@ export default async function OrderPage({ params }: PageProps<"/account/orders/[
           {needsPayment && o.paymentInstructions && (
             <section className="card border-amber-300 bg-amber-50/50">
               <h2 className="text-lg font-bold">{o.status === "TOP_UP_REQUIRED" ? "Top-up needed" : "Pay to start your order"}</h2>
-              <p className="mt-1 font-semibold">{o.paymentInstructions.headline}</p>
+              {o.paymentInstructions.paidMinor > 0 && (
+                <p className="mt-1 text-sm text-emerald-800">
+                  {formatMoney(o.paymentInstructions.paidMinor, o.currency)} paid so far · {formatMoney(o.paymentInstructions.remainingMinor, o.currency)} to go
+                </p>
+              )}
+              {credit > 0 && (
+                <div className="mt-3 flex flex-wrap items-center gap-3 rounded-xl bg-white p-3 text-sm">
+                  <span>You have <strong>{formatMoney(credit, o.currency)}</strong> Groceryy credit.</span>
+                  <ActionButton
+                    label={credit >= o.paymentInstructions.remainingMinor ? "Pay with my credit" : `Use ${formatMoney(credit, o.currency)} credit`}
+                    path={`/orders/${o.id}/pay-with-credit`}
+                    className="btn-primary py-1.5 text-sm"
+                  />
+                </div>
+              )}
+              <p className="mt-3 font-semibold">{credit > 0 ? "Or pay the rest: " : ""}{o.paymentInstructions.headline}</p>
               <ol className="mt-2 list-inside list-decimal space-y-1 text-sm text-stone-700">
                 {o.paymentInstructions.steps.map((s) => <li key={s}>{s}</li>)}
               </ol>
