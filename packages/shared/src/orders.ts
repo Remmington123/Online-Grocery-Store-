@@ -3,6 +3,8 @@ import { phoneSchema } from "./schemas";
 
 export const ORDER_STATUSES = [
   "AWAITING_PAYMENT",
+  "STORE_REVIEW",
+  "PREPARING",
   "FUNDED",
   "SHOPPER_ASSIGNED",
   "SHOPPING",
@@ -17,6 +19,8 @@ export type OrderStatus = (typeof ORDER_STATUSES)[number];
 /** Wording the customer sees. */
 export const ORDER_STATUS_LABELS: Record<OrderStatus, string> = {
   AWAITING_PAYMENT: "Waiting for payment",
+  STORE_REVIEW: "Waiting for the store",
+  PREPARING: "Store is packing your order",
   FUNDED: "Paid, finding a shopper",
   SHOPPER_ASSIGNED: "Shopper on the way to the shop",
   SHOPPING: "Shopping now",
@@ -27,7 +31,7 @@ export const ORDER_STATUS_LABELS: Record<OrderStatus, string> = {
   CANCELLED: "Cancelled",
 };
 
-export const ACTIVE_STATUSES: OrderStatus[] = ["FUNDED", "SHOPPER_ASSIGNED", "SHOPPING", "TOP_UP_REQUIRED", "AWAITING_PICKUP", "OUT_FOR_DELIVERY"];
+export const ACTIVE_STATUSES: OrderStatus[] = ["STORE_REVIEW", "PREPARING", "FUNDED", "SHOPPER_ASSIGNED", "SHOPPING", "TOP_UP_REQUIRED", "AWAITING_PICKUP", "OUT_FOR_DELIVERY"];
 
 export const SUBSTITUTION_PREFS = ["CONTACT_ME", "AUTO_SIMILAR", "NEVER"] as const;
 export type SubstitutionPref = (typeof SUBSTITUTION_PREFS)[number];
@@ -99,7 +103,17 @@ export const createDeliverSchema = z.object({
   ...common,
 });
 
-export const createOrderSchema = z.discriminatedUnion("service", [createAnywhereSchema, createDeliverSchema]);
+export const createOnlineSchema = z.object({
+  service: z.literal("ONLINE"),
+  storeId: z.string().uuid(),
+  items: z
+    .array(z.object({ productId: z.string().uuid(), qty: z.number().int().min(1).max(99) }))
+    .min(1, "Your cart is empty")
+    .max(80, "That's a lot of different items. Split it into two orders."),
+  ...common,
+});
+
+export const createOrderSchema = z.discriminatedUnion("service", [createOnlineSchema, createAnywhereSchema, createDeliverSchema]);
 export type CreateOrderInput = z.input<typeof createOrderSchema>;
 
 export const submitPaymentSchema = z.object({

@@ -30,7 +30,7 @@ async function login(phone: string, password = "demo-pass-123") {
   return res.headers.get("set-cookie")!.split(";")[0];
 }
 
-let customer = "", admin = "", shopper = "", driver = "", support = "", other = "";
+let customer = "", admin = "", shopper = "", driver = "", support = "", other = "", merchant = "";
 let shopperId = "", driverId = "", addressId = "";
 
 const ok = <T = any>(r: { status: number; body: T }, status = 200) => {
@@ -52,8 +52,8 @@ beforeAll(async () => {
   app = await createApp();
   await app.listen(0, "127.0.0.1");
   base = `http://127.0.0.1:${(app.getHttpServer().address() as AddressInfo).port}`;
-  [customer, admin, shopper, driver, support, other] = await Promise.all([
-    login("0770000010"), login(...ADMIN), login("0770000012"), login("0770000013"), login("0770000015"), login("0770000014"),
+  [customer, admin, shopper, driver, support, other, merchant] = await Promise.all([
+    login("0770000010"), login(...ADMIN), login("0770000012"), login("0770000013"), login("0770000015"), login("0770000014"), login("0770000011"),
   ]);
   shopperId = ok(await call("GET", "/auth/me", shopper)).user.id;
   driverId = ok(await call("GET", "/auth/me", driver)).user.id;
@@ -388,13 +388,111 @@ describe("support desk, credits and cash-outs", () => {
   });
 });
 
+describe("Shop Online", () => {
+  let store: { id: string; slug: string } = { id: "", slug: "" };
+  const byName: Record<string, { id: string; priceMinor: number }> = {};
+  const stock = async (name: string) =>
+    (ok(await call("GET", `/merchant/stores/${store.id}/products`, merchant)) as { name: string; stockQty: number | null }[]).find((p) => p.name === name)!.stockQty;
+
+  it("anyone can browse active stores and their catalogue", async () => {
+    const stores = ok(await call("GET", "/stores", ""));
+    store = stores.find((s: { slug: string }) => s.slug === "demo-fresh-mart");
+    expect(store).toBeTruthy();
+    const cat = ok(await call("GET", `/stores/${store.slug}`, ""));
+    for (const p of cat.products) byName[p.name] = p;
+    expect(cat.categories.length).toBeGreaterThan(2);
+    expect(cat.products[0]).not.toHaveProperty("stockQty"); // exact stock is private
+    expect(ok(await call("GET", `/stores/${store.slug}?category=Pantry`, "")).products.every((p: { category: string }) => p.category === "Pantry")).toBe(true);
+  });
+
+  it("only the store's own merchants (and admins) can use its portal", async () => {
+    expect((await call("GET", `/merchant/stores/${store.id}/orders`, customer)).status).toBe(403);
+    expect((await call("GET", `/merchant/stores/${store.id}/orders`, shopper)).status).toBe(403);
+    ok(await call("GET", `/merchant/stores/${store.id}/orders`, merchant));
+    expect(ok(await call("GET", "/merchant/stores", merchant)).map((s: { id: string }) => s.id)).toContain(store.id);
+  });
+
+  it("prices from the catalogue, reserves stock, and runs accept → pack → collect → deliver with commission", async () => {
+    const eggsBefore = await stock("Eggs");
+    const payableBefore = ok(await call("GET", `/merchant/stores/${store.id}/statement`, merchant)).payableMinor;
+    const items = [{ productId: byName["Roller meal"].id, qty: 1 }, { productId: byName["Cooking oil"].id, qty: 1 }, { productId: byName["Eggs"].id, qty: 1 }];
+    const created = ok(await call("POST", "/orders", customer, { service: "ONLINE", storeId: store.id, addressId, items }), 201);
+    expect(ok(await call("GET", `/orders/${created.id}`, customer)).goodsMinor).toBe(550 + 380 + 450);
+    expect(await stock("Eggs")).toBe(eggsBefore! - 1);
+
+    let o = await payAndConfirm(created.id);
+    expect(o.status).toBe("STORE_REVIEW");
+    expect(ok(await call("GET", "/me/notifications", merchant)).items[0].title).toBe(`New order ${created.code}`);
+
+    const seen = ok(await call("GET", `/merchant/stores/${store.id}/orders/${created.id}`, merchant));
+    expect(seen).not.toHaveProperty("dropoff"); // stores don't get the customer's address
+    expect(seen).not.toHaveProperty("feesMinor");
+
+    ok(await call("POST", `/merchant/stores/${store.id}/orders/${created.id}/accept`, merchant));
+    const eggs = seen.items.find((i: { name: string }) => i.name.includes("Eggs"));
+    ok(await call("POST", `/merchant/stores/${store.id}/orders/${created.id}/items/${eggs.id}`, merchant, { available: false }));
+    expect(await stock("Eggs")).toBe(eggsBefore);
+    o = ok(await call("POST", `/merchant/stores/${store.id}/orders/${created.id}/ready`, merchant));
+    expect(o.status).toBe("AWAITING_PICKUP");
+    expect(o.actualGoodsMinor).toBe(930);
+
+    const credit = await walletBalance();
+    ok(await call("POST", `/admin/orders/${created.id}/assign`, admin, { driverId }));
+    ok(await call("POST", `/work/jobs/${created.id}/pickup`, driver));
+    expect(await walletBalance()).toBe(credit + 450); // eggs credited back
+    const st = ok(await call("GET", `/merchant/stores/${store.id}/statement`, merchant));
+    expect(st.payableMinor).toBe(payableBefore + 930 - 93); // 10% commission
+
+    o = ok(await call("POST", `/work/jobs/${created.id}/deliver`, driver, { receivedBy: "Demo" }));
+    expect(o.status).toBe("DELIVERED");
+    expect(o.creditedMinor).toBe(450);
+
+    expect((await call("POST", `/admin/stores/${store.id}/payouts`, admin, { amountMinor: st.payableMinor + 1, ref: "X" })).status).toBe(400);
+    ok(await call("POST", `/admin/stores/${store.id}/payouts`, admin, { amountMinor: 837, ref: "BANK-1" }), 201);
+    expect(ok(await call("GET", `/merchant/stores/${store.id}/statement`, merchant)).payableMinor).toBe(st.payableMinor - 837);
+  });
+
+  it("store rejection refunds everything to credit and puts stock back", async () => {
+    const before = await stock("Potatoes");
+    const created = ok(
+      await call("POST", "/orders", customer, { service: "ONLINE", storeId: store.id, addressId, items: [{ productId: byName["Potatoes"].id, qty: 3 }] }),
+      201,
+    );
+    expect(await stock("Potatoes")).toBe(before! - 3);
+    await payAndConfirm(created.id);
+    const credit = await walletBalance();
+    const o = ok(await call("POST", `/merchant/stores/${store.id}/orders/${created.id}/reject`, merchant, { reason: "Closed for stock-take" }));
+    expect(o.status).toBe("CANCELLED");
+    expect(await walletBalance()).toBe(credit + ok(await call("GET", `/orders/${created.id}`, customer)).totalMinor);
+    expect(await stock("Potatoes")).toBe(before);
+  });
+
+  it("won't sell more than is in stock, or products from another store", async () => {
+    const r = await call("POST", "/orders", customer, { service: "ONLINE", storeId: store.id, addressId, items: [{ productId: byName["Eggs"].id, qty: 99 }] });
+    expect(r.status).toBe(409);
+    const bogus = await call("POST", "/orders", customer, { service: "ONLINE", storeId: store.id, addressId, items: [{ productId: addressId, qty: 1 }] });
+    expect(bogus.status).toBe(400);
+  });
+
+  it("store suggestions merge duplicates and point to stores that already exist", async () => {
+    const name = `Test Grocer ${Date.now()}`;
+    const a = ok(await call("POST", "/me/store-requests", customer, { name, area: "Avondale" }), 201);
+    const b = ok(await call("POST", "/me/store-requests", customer, { name: `the ${name.toUpperCase()} supermarket`, area: "Avondale" }), 201);
+    expect(b.duplicateOf).toBe("request");
+    expect(b.request.votes).toBe(2);
+    expect(ok(await call("POST", "/me/store-requests", customer, { name: "Demo Fresh Mart", area: "x" }), 201).duplicateOf).toBe("store");
+    ok(await call("PUT", `/admin/store-requests/${a.request.id}`, admin, { status: "REJECTED", adminNote: "Test" }));
+    expect((await call("GET", "/admin/store-requests", support)).status).toBe(403);
+  });
+});
+
 describe("money dashboard", () => {
   it("is admin-only and the ledger always balances", async () => {
     expect((await call("GET", "/admin/money", support)).status).toBe(403);
     const m = ok(await call("GET", "/admin/money", admin));
     expect(m.ledgerBalanced).toBe(true);
     expect(m.businessCashMinor).toBe(
-      m.depositsHeldMinor + m.customerCreditMinor + m.cashoutsPendingMinor + m.feeRevenueMinor - m.floatsOutstandingMinor - m.goodwillMinor,
+      m.depositsHeldMinor + m.customerCreditMinor + m.cashoutsPendingMinor + m.feeRevenueMinor + m.commissionMinor + m.storePayablesMinor - m.floatsOutstandingMinor - m.goodwillMinor,
     );
   });
 });

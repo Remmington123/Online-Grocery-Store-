@@ -13,6 +13,8 @@ import { NotificationsService } from "./notifications/notifications.service";
 import { NotificationsController, OutboxController } from "./notifications/notifications.controller";
 import { SupportService } from "./support/support.service";
 import { ApprovalsController, CustomerSupportController, DeskController } from "./support/support.controller";
+import { StoresService } from "./stores/stores.service";
+import { AdminStoresController, MerchantController, PublicStoresController, StoreRequestsController } from "./stores/stores.controller";
 import { LedgerService } from "./ledger/ledger.service";
 import { OrdersService } from "./orders/orders.service";
 import { AdminOrdersController, CustomerOrdersController, WalletController, WorkController } from "./orders/orders.controller";
@@ -37,7 +39,11 @@ import { AdminOrdersController, CustomerOrdersController, WalletController, Work
     CustomerSupportController,
     DeskController,
     ApprovalsController,
+    PublicStoresController,
+    StoreRequestsController,
+    MerchantController,
+    AdminStoresController,
   ],
-  providers: [PricingService, LedgerService, OrdersService, PhotoStorage, NotificationsService, SupportService],
+  providers: [PricingService, LedgerService, OrdersService, PhotoStorage, NotificationsService, SupportService, StoresService],
 })
 export class AppModule {}

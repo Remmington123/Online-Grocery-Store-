@@ -57,6 +57,8 @@ model User {
   ticketMessages  TicketMessage[]  @relation("TicketMessages")
   creditsReceived CreditRequest[]  @relation("CreditsReceived")
   cashouts        Cashout[]        @relation("Cashouts")
+  storeMembers    StoreMember[]
+  storeRequests   StoreRequest[]   @relation("StoreRequests")
 
   @@map("users")
 }
@@ -288,6 +290,7 @@ model AuditLog {
 // ================================================================ Phase 1: orders
 
 enum OrderService {
+  ONLINE
   ANYWHERE
   DELIVER
 }
@@ -295,6 +298,8 @@ enum OrderService {
 /// One status for both services. Deliver for Me skips the shopping states.
 enum OrderStatus {
   AWAITING_PAYMENT
+  STORE_REVIEW
+  PREPARING
   FUNDED
   SHOPPER_ASSIGNED
   SHOPPING
@@ -316,6 +321,8 @@ model Order {
   currency         Currency         @default(USD)
   fxRate           Decimal?         @map("fx_rate") @db.Decimal(18, 6) // snapshot when currency is ZWG
   zoneId           String?          @map("zone_id") @db.Uuid
+  /// Shop Online: the registered store fulfilling the order.
+  storeId          String?          @map("store_id") @db.Uuid
   /// Delivery destination, copied from the address book so later edits don't change this order.
   dropoff          Json
   /// Shop Anywhere: the shop. Deliver for Me: the pickup point.
@@ -355,11 +362,13 @@ model Order {
   payments Payment[]
   photos   Photo[]
   tickets  Ticket[]
+  store    Store?       @relation(fields: [storeId], references: [id])
 
   @@index([customerId, createdAt])
   @@index([status])
   @@index([shopperId])
   @@index([driverId])
+  @@index([storeId, status])
   @@map("orders")
 }
 
@@ -380,6 +389,8 @@ model OrderItem {
   quantity         String // "2", "1 kg", "a dozen": free text on purpose
   note             String?
   estPriceMinor    Int?       @map("est_price_minor")
+  productId        String?    @map("product_id") @db.Uuid // Shop Online only
+  qty              Int? // Shop Online only
   status           ItemStatus @default(PENDING)
   actualPriceMinor Int?       @map("actual_price_minor")
   subName          String?    @map("sub_name")
@@ -679,4 +690,123 @@ model Cashout {
 
   @@index([status])
   @@map("cashouts")
+}
+
+// ================================================================ stores (Shop Online)
+
+enum StoreStatus {
+  PENDING
+  ACTIVE
+  SUSPENDED
+}
+
+model Store {
+  id           String      @id @default(uuid()) @db.Uuid
+  name         String
+  slug         String      @unique
+  description  String?
+  address      String
+  suburb       String
+  zoneId       String?     @map("zone_id") @db.Uuid
+  phone        String?
+  hours        String?
+  status       StoreStatus @default(PENDING)
+  /// Platform commission on goods sold, in basis points (1000 = 10%). Set per store by admins.
+  commissionBp Int         @default(1000) @map("commission_bp")
+  createdAt    DateTime    @default(now()) @map("created_at")
+  updatedAt    DateTime    @updatedAt @map("updated_at")
+
+  members  StoreMember[]
+  products Product[]
+  orders   Order[]
+  payouts  MerchantPayout[]
+  requests StoreRequest[]
+
+  @@index([status])
+  @@map("stores")
+}
+
+/// Which merchant users may run which store.
+model StoreMember {
+  storeId   String   @map("store_id") @db.Uuid
+  userId    String   @map("user_id") @db.Uuid
+  role      String   @default("owner")
+  createdAt DateTime @default(now()) @map("created_at")
+
+  store Store @relation(fields: [storeId], references: [id], onDelete: Cascade)
+  user  User  @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@id([storeId, userId])
+  @@index([userId])
+  @@map("store_members")
+}
+
+model Product {
+  id          String   @id @default(uuid()) @db.Uuid
+  storeId     String   @map("store_id") @db.Uuid
+  name        String
+  brand       String?
+  size        String?
+  category    String
+  description String?
+  currency    Currency @default(USD)
+  priceMinor  Int      @map("price_minor")
+  /// null = the store doesn't track stock for this product.
+  stockQty    Int?     @map("stock_qty")
+  active      Boolean  @default(true)
+  createdAt   DateTime @default(now()) @map("created_at")
+  updatedAt   DateTime @updatedAt @map("updated_at")
+
+  store Store @relation(fields: [storeId], references: [id], onDelete: Cascade)
+
+  @@index([storeId, active, category])
+  @@map("products")
+}
+
+enum StoreRequestStatus {
+  SUBMITTED
+  UNDER_REVIEW
+  VERIFIED
+  INVITED
+  REGISTERED
+  REJECTED
+}
+
+/// A customer suggests a store for Shop Online. Shop Anywhere never waits on this.
+model StoreRequest {
+  id          String             @id @default(uuid()) @db.Uuid
+  requestedBy String             @map("requested_by") @db.Uuid
+  name        String
+  area        String
+  contact     String?
+  note        String?
+  status      StoreRequestStatus @default(SUBMITTED)
+  adminNote   String?            @map("admin_note")
+  storeId     String?            @map("store_id") @db.Uuid
+  /// How many customers asked for the same store (duplicates are merged into the first request).
+  votes       Int                @default(1)
+  createdAt   DateTime           @default(now()) @map("created_at")
+  updatedAt   DateTime           @updatedAt @map("updated_at")
+
+  requester User   @relation("StoreRequests", fields: [requestedBy], references: [id])
+  store     Store? @relation(fields: [storeId], references: [id])
+
+  @@index([status])
+  @@map("store_requests")
+}
+
+/// Money paid to a store for goods sold (outside the system), recorded against its payable balance.
+model MerchantPayout {
+  id          String   @id @default(uuid()) @db.Uuid
+  storeId     String   @map("store_id") @db.Uuid
+  currency    Currency @default(USD)
+  amountMinor Int      @map("amount_minor")
+  ref         String
+  paidBy      String   @map("paid_by") @db.Uuid
+  createdAt   DateTime @default(now()) @map("created_at")
+
+  store Store @relation(fields: [storeId], references: [id])
+
+  @@index([storeId])
+  @@map("merchant_payouts")
 }

@@ -21,6 +21,11 @@ const CUSTOMER_EVENTS: Record<string, { title: string; sms?: boolean }> = {
   PICKED_UP: { title: "On the way to you", sms: true },
   DELIVERED: { title: "Delivered", sms: true },
   CANCELLED: { title: "Order cancelled" },
+  STORE_ACCEPTED: { title: "Store accepted your order" },
+  STORE_REJECTED: { title: "Store couldn't take your order", sms: true },
+  ITEM_UNAVAILABLE: { title: "An item is out of stock" },
+  READY: { title: "Packed and ready" },
+  CREDITED: { title: "Credit added" },
 };
 
 @Injectable()
@@ -57,7 +62,7 @@ export class NotificationsService implements OnModuleInit, OnModuleDestroy {
 
   /** Called for every order timeline event; fans out to customer, shopper, driver and staff as appropriate. */
   async forOrderEvent(tx: Tx, orderId: string, type: string, message: string, actorId?: string | null) {
-    const o = await tx.order.findUnique({ where: { id: orderId }, select: { code: true, customerId: true, shopperId: true, driverId: true, receiptFlagged: true } });
+    const o = await tx.order.findUnique({ where: { id: orderId }, select: { code: true, customerId: true, shopperId: true, driverId: true, receiptFlagged: true, storeId: true } });
     if (!o) return;
     const c = CUSTOMER_EVENTS[type];
     if (c && o.customerId !== actorId) {
@@ -67,6 +72,11 @@ export class NotificationsService implements OnModuleInit, OnModuleDestroy {
     if (type === "SHOPPER_ASSIGNED" && o.shopperId) await this.notify(tx, o.shopperId, { title: `New shopping job ${o.code}`, body: "You've been assigned a shopping job. Open it for the list and shop details.", link: job, sms: true });
     if (type === "DRIVER_ASSIGNED" && o.driverId) await this.notify(tx, o.driverId, { title: `New delivery ${o.code}`, body: "You've been assigned a delivery. Open it for pickup and drop-off details.", link: job, sms: true });
     if ((type === "SUB_APPROVED" || type === "SUB_REJECTED") && o.shopperId) await this.notify(tx, o.shopperId, { title: `Customer answered · ${o.code}`, body: message, link: job });
+    if (type === "PAID" && o.storeId) {
+      const members = await tx.storeMember.findMany({ where: { storeId: o.storeId }, select: { userId: true } });
+      for (const m of members) await this.notify(tx, m.userId, { title: `New order ${o.code}`, body: "A paid order is waiting for you to accept.", link: `/merchant/orders/${orderId}`, sms: true });
+    }
+    if (type === "READY" && o.driverId) await this.notify(tx, o.driverId, { title: `Ready to collect · ${o.code}`, body: "The store has packed the order.", link: job, sms: true });
     if ((type === "RECEIPT" || type === "TOP_UP_PAID") && o.driverId) await this.notify(tx, o.driverId, { title: `Ready to collect · ${o.code}`, body: "The order is (or will soon be) ready for collection.", link: job });
     if (type === "PAID" && o.driverId) await this.notify(tx, o.driverId, { title: `Ready to collect · ${o.code}`, body: "Payment is confirmed.", link: job });
     if (type === "PAYMENT_SUBMITTED") await this.notifyRole(tx, "admin", { title: `Payment to check · ${o.code}`, body: message, link: `/admin/orders/${orderId}` });

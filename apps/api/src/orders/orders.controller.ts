@@ -24,6 +24,7 @@ function view(o: FullOrder, audience: "customer" | "staff", instructions?: unkno
     receiptFlagged: undefined,
     shopper: o.shopper ? { name: o.shopper.name.split(" ")[0] } : null,
     driver: o.driver ? { name: o.driver.name.split(" ")[0], phone: o.driver.phone } : null,
+    store: o.store ? { name: o.store.name, slug: o.store.slug, phone: o.store.phone } : null,
     paymentInstructions: instructions,
   };
 }
@@ -243,7 +244,7 @@ export class AdminOrdersController {
   @Roles("admin")
   async money() {
     const neg = async (code: string) => -(await this.ledger.balance(code));
-    const [cash, held, fees, floats, wallets, pendingPayments, imbalance, goodwill, cashoutsPending, toApprove] = await Promise.all([
+    const [cash, held, fees, floats, wallets, pendingPayments, imbalance, goodwill, cashoutsPending, toApprove, commission, storePayables] = await Promise.all([
       this.ledger.balance(acct.cash("USD")),
       neg(acct.held("USD")),
       neg(acct.fees("USD")),
@@ -257,6 +258,8 @@ export class AdminOrdersController {
         this.prisma.creditRequest.count({ where: { status: "REQUESTED" } }),
         this.prisma.cashout.count({ where: { status: "REQUESTED" } }),
       ]),
+      neg(acct.commission("USD")),
+      this.ledger.balanceByPrefix("merchant_payable:").then((x) => -x),
     ]);
     return {
       currency: "USD",
@@ -266,6 +269,8 @@ export class AdminOrdersController {
       floatsOutstandingMinor: floats,
       customerCreditMinor: wallets,
       goodwillMinor: goodwill,
+      commissionMinor: commission,
+      storePayablesMinor: storePayables,
       cashoutsPendingMinor: cashoutsPending,
       approvals: { credits: toApprove[0], cashouts: toApprove[1] },
       pendingPayments: { count: pendingPayments._count, amountMinor: pendingPayments._sum.amountMinor ?? 0 },

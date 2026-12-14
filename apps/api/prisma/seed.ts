@@ -71,7 +71,40 @@ async function main() {
       if (roles.includes("shopper")) await prisma.staffProfile.updateMany({ where: { userId: u.id, maxFloatMinor: 0 }, data: { maxFloatMinor: DEMO_FLOAT_CAP } });
     }
     console.log(`Demo accounts 0770000010-15 ready (password: ${demoPassword}) — development only`);
+    await seedDemoStore();
   }
+}
+
+/** A registered demo store run by the demo merchant, so Shop Online can be tried end to end. */
+async function seedDemoStore() {
+  if (await prisma.store.count({ where: { slug: "demo-fresh-mart" } })) return;
+  const zone = await prisma.zone.findFirst({ where: { suburbs: { has: "Borrowdale" } } });
+  const merchant = await prisma.user.findUniqueOrThrow({ where: { phone: normaliseZwPhone("0770000011")! } });
+  const store = await prisma.store.create({
+    data: {
+      name: "Demo Fresh Mart", slug: "demo-fresh-mart", description: "Fresh produce, pantry basics and household goods (demo store).",
+      address: "12 Borrowdale Road", suburb: "Borrowdale", zoneId: zone?.id, phone: "+263770000011", hours: "Mon–Sat 8:00–18:00", status: "ACTIVE",
+      members: { create: { userId: merchant.id } },
+    },
+  });
+  const p = (category: string, name: string, priceMinor: number, extra: { brand?: string; size?: string; stockQty?: number } = {}) => ({ storeId: store.id, category, name, priceMinor, ...extra });
+  await prisma.product.createMany({
+    data: [
+      p("Fruit & veg", "Tomatoes", 150, { size: "1 kg", stockQty: 40 }),
+      p("Fruit & veg", "Bananas", 120, { size: "1 kg", stockQty: 30 }),
+      p("Fruit & veg", "Potatoes", 350, { size: "2 kg pocket", stockQty: 20 }),
+      p("Dairy & eggs", "Fresh milk", 130, { brand: "Dairibord", size: "1 L", stockQty: 50 }),
+      p("Dairy & eggs", "Eggs", 450, { size: "Tray of 30", stockQty: 12 }),
+      p("Bakery", "White bread", 100, { size: "Loaf", stockQty: 25 }),
+      p("Pantry", "Roller meal", 550, { brand: "Gold Leaf", size: "10 kg", stockQty: 15 }),
+      p("Pantry", "Cooking oil", 380, { brand: "Pure Drop", size: "2 L", stockQty: 18 }),
+      p("Pantry", "Rice", 290, { brand: "Tastic", size: "2 kg" }),
+      p("Pantry", "Sugar", 220, { brand: "Hullets", size: "2 kg" }),
+      p("Drinks", "Mazoe orange crush", 400, { size: "2 L" }),
+      p("Household", "Dishwashing liquid", 180, { brand: "Sunlight", size: "750 ml" }),
+    ],
+  });
+  console.log("Demo store ready: /shop/demo-fresh-mart");
 }
 
 /** Demo shoppers may carry up to $200 of company money at once. Real staff start at 0 until an admin sets a limit. */

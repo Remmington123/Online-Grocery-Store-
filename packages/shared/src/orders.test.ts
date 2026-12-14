@@ -49,3 +49,17 @@ describe("order input", () => {
     expect(r.success).toBe(true);
   });
 });
+
+import { normaliseStoreName, splitCommission } from "./stores";
+
+describe("stores", () => {
+  it("treats near-identical store names as the same store", () => {
+    expect(normaliseStoreName("The Bon Marché Supermarket")).toBe(normaliseStoreName("bon march"));
+    expect(normaliseStoreName("TM Pick n Pay")).toBe("tm pick n pay");
+  });
+  it("splits goods into store share and commission that add up", () => {
+    expect(splitCommission(10_00, 1000)).toEqual({ commissionMinor: 1_00, storeMinor: 9_00 });
+    const s = splitCommission(333, 1250);
+    expect(s.commissionMinor + s.storeMinor).toBe(333);
+  });
+});

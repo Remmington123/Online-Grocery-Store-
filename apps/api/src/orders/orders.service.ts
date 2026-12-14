@@ -6,6 +6,7 @@ import {
   hasAnyRole,
   receiptLooksWrong,
   reconcile,
+  splitCommission,
   type CreateOrderInput,
   type OrderStatus,
   type SubstitutionPref,
@@ -35,6 +36,7 @@ export const orderInclude = {
   customer: { select: { id: true, name: true, phone: true } },
   shopper: { select: { id: true, name: true, phone: true } },
   driver: { select: { id: true, name: true, phone: true } },
+  store: { select: { id: true, name: true, slug: true, phone: true, commissionBp: true } },
 } satisfies Prisma.OrderInclude;
 
 export type FullOrder = Prisma.OrderGetPayload<{ include: typeof orderInclude }>;
@@ -85,14 +87,39 @@ export class OrdersService {
 
   // ------------------------------------------------------------------ customer
 
+  /** Shop Online: price the cart from the store's catalogue (never trust prices from the browser). */
+  private async priceCart(input: Extract<CreateInput, { service: "ONLINE" }>) {
+    const store = await this.prisma.store.findFirst({ where: { id: input.storeId, status: "ACTIVE" } });
+    if (!store) throw new BadRequestException("That store isn't taking orders right now.");
+    const ids = [...new Set(input.items.map((i) => i.productId))];
+    if (ids.length !== input.items.length) throw new BadRequestException("Each product should appear once in your cart.");
+    const products = await this.prisma.product.findMany({ where: { id: { in: ids }, storeId: store.id, active: true } });
+    if (products.length !== ids.length) throw new BadRequestException("Some items in your cart are no longer available. Refresh the store page.");
+    const byId = new Map(products.map((p) => [p.id, p]));
+    const lines = input.items.map((i, sort) => {
+      const p = byId.get(i.productId)!;
+      return { sort, productId: p.id, qty: i.qty, name: [p.brand, p.name, p.size].filter(Boolean).join(" "), quantity: String(i.qty), estPriceMinor: p.priceMinor * i.qty, stockQty: p.stockQty };
+    });
+    return { store, lines, goodsMinor: lines.reduce((s, l) => s + l.estPriceMinor, 0) };
+  }
+
+  /** Put reserved stock back (store rejected, order cancelled, item marked unavailable). */
+  private async releaseStock(tx: Tx, items: { productId: string | null; qty: number | null; status?: string }[]) {
+    for (const it of items) {
+      if (!it.productId || !it.qty || it.status === "UNAVAILABLE") continue;
+      await tx.product.updateMany({ where: { id: it.productId, stockQty: { not: null } }, data: { stockQty: { increment: it.qty } } });
+    }
+  }
+
   async create(user: AuthUser, input: CreateInput) {
     const address = await this.prisma.address.findFirst({ where: { id: input.addressId, userId: user.id }, include: { zone: true } });
     if (!address) throw new BadRequestException("Choose one of your saved addresses");
     if (!address.zoneId || !address.zone?.active) throw new BadRequestException(`We don't deliver to ${address.suburb} yet.`);
 
-    const goodsMinor = input.service === "ANYWHERE" ? input.budgetMinor : 0;
+    const cart = input.service === "ONLINE" ? await this.priceCart(input) : null;
+    const goodsMinor = input.service === "ANYWHERE" ? input.budgetMinor : cart ? cart.goodsMinor : 0;
     const q = await this.pricing.quote({ service: input.service, zoneId: address.zoneId, currency: "USD", goodsMinor, priority: input.priority });
-    if (q.belowMinimum) throw new BadRequestException(`The minimum budget is ${formatMoney(q.minimumOrderMinor, "USD")}.`);
+    if (q.belowMinimum) throw new BadRequestException(`The minimum ${cart ? "order" : "budget"} is ${formatMoney(q.minimumOrderMinor, "USD")}.`);
 
     const dropoff = {
       label: address.label,
@@ -109,6 +136,12 @@ export class OrdersService {
     for (let attempt = 0; attempt < 5; attempt++) {
       try {
         return await this.prisma.$transaction(async (tx) => {
+          // Reserve tracked stock now; released if the order is cancelled or the store rejects it.
+          for (const l of cart?.lines ?? []) {
+            if (l.stockQty === null) continue;
+            const r = await tx.product.updateMany({ where: { id: l.productId, stockQty: { gte: l.qty } }, data: { stockQty: { decrement: l.qty } } });
+            if (r.count !== 1) throw new ConflictException(`Only ${l.stockQty} of ${l.name} left. Reduce the quantity and try again.`);
+          }
           const order = await tx.order.create({
             data: {
               code: newCode(),
@@ -116,9 +149,11 @@ export class OrdersService {
               customerId: user.id,
               currency: "USD",
               zoneId: address.zoneId,
+              storeId: cart?.store.id,
               dropoff,
-              pickupName: input.service === "ANYWHERE" ? input.storeName : input.pickupName,
-              pickupAddress: input.service === "ANYWHERE" ? input.storeArea : input.pickupAddress,
+              pickupName: input.service === "ANYWHERE" ? input.storeName : input.service === "ONLINE" ? cart!.store.name : input.pickupName,
+              pickupAddress:
+                input.service === "ANYWHERE" ? input.storeArea : input.service === "ONLINE" ? `${cart!.store.address}, ${cart!.store.suburb}` : input.pickupAddress,
               pickupContact: input.service === "DELIVER" ? input.pickupContact : null,
               packageDesc: input.service === "DELIVER" ? input.packageDesc : null,
               substitutionPref: input.service === "ANYWHERE" ? input.substitutionPref : "NEVER",
@@ -132,7 +167,9 @@ export class OrdersService {
               items:
                 input.service === "ANYWHERE"
                   ? { create: input.items.map((it, i) => ({ sort: i, name: it.name, quantity: it.quantity, note: it.note, estPriceMinor: it.estPriceMinor })) }
-                  : undefined,
+                  : cart
+                    ? { create: cart.lines.map(({ stockQty: _s, ...l }) => l) }
+                    : undefined,
             },
           });
           await this.event(tx, order.id, "CREATED", "Order placed. Waiting for payment.", user.id);
@@ -242,9 +279,10 @@ export class OrdersService {
           { account: acct.fees(o.currency), amountMinor: -o.feesMinor },
         ],
       });
-      const next: OrderStatus = o.service === "DELIVER" ? "AWAITING_PICKUP" : "FUNDED";
+      const next: OrderStatus = o.service === "DELIVER" ? "AWAITING_PICKUP" : o.service === "ONLINE" ? "STORE_REVIEW" : "FUNDED";
       await this.transition(tx, o.id, ["AWAITING_PAYMENT"], next);
-      await this.event(tx, o.id, "PAID", o.service === "DELIVER" ? "Payment confirmed. We're arranging a driver." : "Payment confirmed. We're assigning your personal shopper.", actorId);
+      const msg = { DELIVER: "Payment confirmed. We're arranging a driver.", ONLINE: "Payment confirmed. Waiting for the store to accept your order.", ANYWHERE: "Payment confirmed. We're assigning your personal shopper." };
+      await this.event(tx, o.id, "PAID", msg[o.service as keyof typeof msg], actorId);
     } else {
       await this.transition(tx, o.id, ["TOP_UP_REQUIRED"], "AWAITING_PICKUP");
       await this.event(tx, o.id, "TOP_UP_PAID", "Top-up received. Your groceries are ready to be delivered.", actorId);
@@ -280,6 +318,7 @@ export class OrdersService {
         const paid = (await this.due(tx, order))?.paidMinor ?? 0;
         await this.transition(tx, orderId, ["AWAITING_PAYMENT"], "CANCELLED", { cancelReason: reason, creditedMinor: paid || null });
         await tx.payment.updateMany({ where: { orderId, status: "PENDING" }, data: { status: "CANCELLED" } });
+        await this.releaseStock(tx, order.items);
         if (paid > 0) {
           await this.ledger.post(tx, {
             type: "CANCEL_CREDIT", orderId, memo: `Cancelled ${order.code}: part payment back to wallet`, createdBy: user.id,
@@ -293,9 +332,10 @@ export class OrdersService {
         await this.event(tx, orderId, "CANCELLED", paid > 0 ? `Order cancelled. ${formatMoney(paid, order.currency)} returned to your Groceryy credit.` : "Order cancelled.", user.id);
         return;
       }
-      if (order.status === "FUNDED" || (order.service === "DELIVER" && order.status === "AWAITING_PICKUP")) {
+      if (order.status === "FUNDED" || (order.service === "DELIVER" && order.status === "AWAITING_PICKUP") || order.status === "STORE_REVIEW") {
         // Paid but nobody has spent anything yet: the full amount goes to the customer's wallet.
-        await this.transition(tx, orderId, ["FUNDED", "AWAITING_PICKUP"], "CANCELLED", { cancelReason: reason, creditedMinor: order.totalMinor });
+        await this.transition(tx, orderId, ["FUNDED", "AWAITING_PICKUP", "STORE_REVIEW"], "CANCELLED", { cancelReason: reason, creditedMinor: order.totalMinor });
+        await this.releaseStock(tx, order.items);
         await this.ledger.post(tx, {
           type: "CANCEL_CREDIT", orderId, memo: `Cancelled ${order.code}: full refund to wallet`, createdBy: user.id,
           idemKey: `cancel:${orderId}`, currency: order.currency,
@@ -544,9 +584,28 @@ export class OrdersService {
   }
 
   async pickUp(user: AuthUser, orderId: string) {
-    await this.asDriver(user, orderId);
+    const o = await this.asDriver(user, orderId);
     await this.prisma.$transaction(async (tx) => {
       await this.transition(tx, orderId, ["AWAITING_PICKUP"], "OUT_FOR_DELIVERY");
+      if (o.service === "ONLINE" && o.storeId && o.store) {
+        // The store has handed the goods over: pay the store (less commission) and credit anything it couldn't supply.
+        const actual = o.actualGoodsMinor ?? o.goodsMinor;
+        const change = o.goodsMinor - actual;
+        const { commissionMinor, storeMinor } = splitCommission(actual, o.store.commissionBp);
+        await this.ledger.post(tx, {
+          type: "STORE_SETTLE", orderId, memo: `${o.code} collected from ${o.store.name}`, createdBy: user.id, idemKey: `store-settle:${orderId}`, currency: o.currency,
+          lines: [
+            { account: acct.held(o.currency), amountMinor: o.goodsMinor },
+            { account: acct.wallet(o.customerId, o.currency), amountMinor: -change },
+            { account: acct.storePayable(o.storeId, o.currency), amountMinor: -storeMinor },
+            { account: acct.commission(o.currency), amountMinor: -commissionMinor },
+          ],
+        });
+        if (change > 0) {
+          await tx.order.update({ where: { id: orderId }, data: { creditedMinor: change } });
+          await this.event(tx, orderId, "CREDITED", `${formatMoney(change, o.currency)} for items the store didn't have is now Groceryy credit.`, user.id);
+        }
+      }
       await this.event(tx, orderId, "PICKED_UP", "Your order has been collected and is on the way.", user.id);
     });
     return this.load(orderId);
@@ -556,7 +615,11 @@ export class OrdersService {
     const o = await this.asDriver(user, orderId);
     const change = o.service === "ANYWHERE" && o.actualGoodsMinor !== null ? reconcile(o.goodsMinor + o.bufferMinor, o.actualGoodsMinor).changeMinor : 0;
     await this.prisma.$transaction(async (tx) => {
-      await this.transition(tx, orderId, ["OUT_FOR_DELIVERY"], "DELIVERED", { deliveredTo: receivedBy, deliveredAt: new Date(), creditedMinor: change || null });
+      await this.transition(tx, orderId, ["OUT_FOR_DELIVERY"], "DELIVERED", {
+        deliveredTo: receivedBy,
+        deliveredAt: new Date(),
+        ...(o.service === "ANYWHERE" ? { creditedMinor: change || null } : {}),
+      });
       if (change > 0) {
         await this.ledger.post(tx, {
           type: "SETTLE", orderId, memo: `Change from ${o.code}`, createdBy: user.id, idemKey: `settle:${orderId}`, currency: o.currency,
@@ -571,6 +634,83 @@ export class OrdersService {
         `Delivered to ${receivedBy}.` + (change > 0 ? ` ${formatMoney(change, o.currency)} you didn't spend is now Groceryy credit for your next order.` : ""),
         user.id,
       );
+    });
+    return this.load(orderId);
+  }
+
+  // ------------------------------------------------------------------ store (Shop Online)
+
+  listForStore(storeId: string, status?: OrderStatus) {
+    return this.prisma.order.findMany({
+      where: { storeId, status: status ?? { notIn: ["AWAITING_PAYMENT"] } },
+      orderBy: { createdAt: "desc" },
+      take: 100,
+      include: { items: { orderBy: { sort: "asc" } }, driver: { select: { name: true, phone: true } } },
+    });
+  }
+
+  private async forStore(storeId: string, orderId: string) {
+    const o = await this.load(orderId);
+    if (o.storeId !== storeId) throw new NotFoundException("Order not found");
+    return o;
+  }
+
+  async storeAccept(user: AuthUser, storeId: string, orderId: string) {
+    await this.forStore(storeId, orderId);
+    await this.prisma.$transaction(async (tx) => {
+      await this.transition(tx, orderId, ["STORE_REVIEW"], "PREPARING");
+      await this.event(tx, orderId, "STORE_ACCEPTED", "The store accepted your order and is packing it.", user.id);
+    });
+    return this.load(orderId);
+  }
+
+  async storeReject(user: AuthUser, storeId: string, orderId: string, reason: string) {
+    const o = await this.forStore(storeId, orderId);
+    await this.prisma.$transaction(async (tx) => {
+      await this.transition(tx, orderId, ["STORE_REVIEW", "PREPARING"], "CANCELLED", { cancelReason: `Store: ${reason}`, creditedMinor: o.totalMinor });
+      await this.releaseStock(tx, o.items);
+      await this.ledger.post(tx, {
+        type: "CANCEL_CREDIT", orderId, memo: `${o.code} rejected by store: full refund to wallet`, createdBy: user.id, idemKey: `cancel:${orderId}`, currency: o.currency,
+        lines: [
+          { account: acct.held(o.currency), amountMinor: o.goodsMinor + o.bufferMinor },
+          { account: acct.fees(o.currency), amountMinor: o.feesMinor },
+          { account: acct.wallet(o.customerId, o.currency), amountMinor: -o.totalMinor },
+        ],
+      });
+      await this.event(tx, orderId, "STORE_REJECTED", `Sorry, the store couldn't take your order (${reason}). ${formatMoney(o.totalMinor, o.currency)} is now Groceryy credit.`, user.id);
+    });
+    return this.load(orderId);
+  }
+
+  /** While packing, the store marks lines it doesn't have; those are credited back when the driver collects. */
+  async storeItem(user: AuthUser, storeId: string, orderId: string, itemId: string, available: boolean) {
+    const o = await this.forStore(storeId, orderId);
+    if (o.status !== "PREPARING") throw new ConflictException("Items can only be changed while packing.");
+    const item = o.items.find((i) => i.id === itemId);
+    if (!item) throw new NotFoundException("Item not found");
+    const next = available ? "FOUND" : "UNAVAILABLE";
+    if (item.status === next) return o;
+    await this.prisma.$transaction(async (tx) => {
+      await tx.orderItem.update({ where: { id: itemId }, data: { status: next, actualPriceMinor: available ? item.estPriceMinor : 0 } });
+      if (item.productId && item.qty) {
+        // Unavailable: put the reserved stock back (and the store should fix its stock count). Available again: reserve it.
+        await tx.product.updateMany({ where: { id: item.productId, stockQty: { not: null } }, data: { stockQty: available ? { decrement: item.qty } : { increment: item.qty } } });
+      }
+      if (!available) await this.event(tx, orderId, "ITEM_UNAVAILABLE", `${item.name} is out of stock. You won't be charged for it.`, user.id);
+    });
+    return this.load(orderId);
+  }
+
+  async storeReady(user: AuthUser, storeId: string, orderId: string) {
+    const o = await this.forStore(storeId, orderId);
+    const available = o.items.filter((i) => i.status !== "UNAVAILABLE");
+    if (available.length === 0) throw new BadRequestException("Nothing in this order is available. Reject it instead so the customer gets their money back.");
+    const actual = available.reduce((s, i) => s + (i.estPriceMinor ?? 0), 0);
+    await this.prisma.$transaction(async (tx) => {
+      await this.transition(tx, orderId, ["PREPARING"], "AWAITING_PICKUP", { actualGoodsMinor: actual });
+      await tx.orderItem.updateMany({ where: { orderId, status: "PENDING" }, data: { status: "FOUND" } });
+      for (const i of available) if (i.actualPriceMinor === null) await tx.orderItem.update({ where: { id: i.id }, data: { actualPriceMinor: i.estPriceMinor } });
+      await this.event(tx, orderId, "READY", "Your order is packed and waiting for the driver.", user.id);
     });
     return this.load(orderId);
   }

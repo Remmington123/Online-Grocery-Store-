@@ -12,6 +12,8 @@ export const acct = {
   fees: (cur: Currency) => `revenue:fees:${cur}`,
   float: (userId: string, cur: Currency) => `shopper_float:${userId}:${cur}`, // money in a shopper's hands (asset)
   wallet: (userId: string, cur: Currency) => `wallet:${userId}:${cur}`, // customer credit (liability)
+  commission: (cur: Currency) => `revenue:commission:${cur}`, // platform share of Shop Online goods
+  storePayable: (storeId: string, cur: Currency) => `merchant_payable:${storeId}:${cur}`, // owed to a store for goods sold (liability)
   goodwill: (cur: Currency) => `expense:goodwill:${cur}`, // credit given as an apology or correction
   cashoutsPending: (cur: Currency) => `cashouts_pending:${cur}`, // credit a customer asked to withdraw, not yet paid (liability)
 };
