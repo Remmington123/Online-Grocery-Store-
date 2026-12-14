@@ -195,6 +195,46 @@ describe("Deliver for Me", () => {
   });
 });
 
+describe("photos", () => {
+  const png = Buffer.from("89504e470d0a1a0a0000000d4948445200000001000000010806000000" + "1f15c4890000000d49444154789c6360000002000154a24f5d0000000049454e44ae426082", "hex");
+  async function upload(cookie: string, orderId: string, kind: string, bytes: Buffer, name = "r.png") {
+    const fd = new FormData();
+    fd.append("photo", new Blob([new Uint8Array(bytes)]), name);
+    const res = await fetch(`${base}/orders/${orderId}/photos?kind=${kind}`, { method: "POST", headers: { cookie }, body: fd });
+    return { status: res.status, body: await res.json() };
+  }
+
+  it("shopper adds a receipt photo the customer can see; others can't", async () => {
+    const { id } = ok(
+      await call("POST", "/orders", customer, { service: "ANYWHERE", storeName: "OK Mart", storeArea: "CBD", addressId, budgetMinor: 1500, items: [{ name: "Rice" }] }),
+      201,
+    );
+    await payAndConfirm(id);
+    ok(await call("POST", `/admin/orders/${id}/assign`, admin, { shopperId, driverId, floatRef: "ECO-PHOTO" }));
+
+    expect((await upload(customer, id, "RECEIPT", png)).status).toBe(403); // customers don't upload
+    expect((await upload(driver, id, "RECEIPT", png)).status).toBe(403); // wrong kind for a driver
+    expect((await upload(shopper, id, "RECEIPT", Buffer.from("<script>alert(1)</script>"), "x.png")).status).toBe(400); // not an image
+    const up = await upload(shopper, id, "RECEIPT", png);
+    expect(up.status).toBe(201);
+    expect((await upload(driver, id, "DELIVERY", png)).status).toBe(201);
+
+    const o = ok(await call("GET", `/orders/${id}`, customer));
+    expect(o.photos.map((p: { kind: string }) => p.kind)).toEqual(["RECEIPT", "DELIVERY"]);
+    const img = await fetch(`${base}/photos/${up.body.id}`, { headers: { cookie: customer } });
+    expect(img.status).toBe(200);
+    expect(img.headers.get("content-type")).toBe("image/png");
+    expect((await fetch(`${base}/photos/${up.body.id}`, { headers: { cookie: other } })).status).toBe(404);
+    expect((await fetch(`${base}/photos/${up.body.id}`)).status).toBe(401);
+
+    // finish the shopping and close the float so the demo shopper isn't left holding money
+    const started = ok(await call("POST", `/work/jobs/${id}/start`, shopper));
+    ok(await call("POST", `/work/jobs/${id}/items/${started.items[0].id}`, shopper, { status: "FOUND", actualPriceMinor: 1000 }));
+    ok(await call("POST", `/work/jobs/${id}/receipt`, shopper, { actualGoodsMinor: 1000, receiptRef: "PHOTO-R" }));
+    ok(await call("POST", `/admin/orders/${id}/float-returned`, admin, { ref: "PHOTO-RET" }));
+  });
+});
+
 describe("Groceryy credit", () => {
   it("pays an order entirely from credit, without staff confirmation", async () => {
     const credit = await walletBalance();

@@ -4,6 +4,7 @@ import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { formatMoney, parseMajor, type Currency } from "@groceryy/shared";
 import { ItemPill } from "@/components/order-bits";
+import { PhotoUpload } from "@/components/photos";
 import { api, errorMessage } from "@/lib/api-client";
 import type { OrderItem } from "@/lib/orders";
 
@@ -44,6 +45,9 @@ export function ItemEditor({ orderId, item, editable, currency, allowSwap }: { o
         {item.actualPriceMinor !== null && <span className="tabular-nums">{formatMoney(item.actualPriceMinor, currency)}</span>}
       </div>
       {item.subName && <p className="mt-1 text-stone-600">Swap: {item.subName} ({formatMoney(item.subPriceMinor ?? 0, currency)})</p>}
+      {editable && item.status === "SUB_PROPOSED" && (
+        <div className="mt-2"><PhotoUpload orderId={orderId} kind="SUBSTITUTION" itemId={item.id} label="Show the customer a photo" /></div>
+      )}
       {editable && !locked && (
         <div className="mt-2 flex flex-wrap gap-2">
           <button className="btn-ghost py-1 text-sm" onClick={() => setMode(mode === "found" ? "none" : "found")}>Found</button>

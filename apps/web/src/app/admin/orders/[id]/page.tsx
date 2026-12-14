@@ -8,6 +8,7 @@ import { apiGet, requireRole } from "@/lib/api-server";
 import { SERVICE_LABELS, when, type Order } from "@/lib/orders";
 import { ADMIN_NAV } from "../../nav";
 import { AssignForm, PaymentReview, RefForm, type StaffOption } from "./admin-forms";
+import { PhotoStrip } from "@/components/photos";
 
 export const metadata: Metadata = { title: "Order" };
 
@@ -112,6 +113,9 @@ export default async function AdminOrderPage({ params }: PageProps<"/admin/order
                 ))}
               </ul>
               {o.receiptRef && <p className="mt-2 text-sm">Receipt {o.receiptRef}: <strong>{m(o.actualGoodsMinor ?? 0)}</strong></p>}
+              {o.status !== "AWAITING_PAYMENT" && !o.photos.some((p) => p.kind === "RECEIPT") && o.actualGoodsMinor !== null && (
+                <p className="mt-2 text-sm text-amber-800">No receipt photo uploaded. Collect the paper receipt.</p>
+              )}
             </section>
           ) : (
             <section className="card text-sm">
@@ -130,6 +134,7 @@ export default async function AdminOrderPage({ params }: PageProps<"/admin/order
             {o.notes && <p className="text-stone-600">Note: {o.notes}</p>}
           </section>
           <section className="card"><h2 className="mb-2 text-lg font-bold">Money</h2><MoneyLines order={o} /></section>
+          {o.photos.length > 0 && <section className="card"><PhotoStrip photos={o.photos} /></section>}
           <section className="card"><h2 className="mb-3 text-lg font-bold">Timeline</h2><Timeline events={o.events} /></section>
           {(o.status === "AWAITING_PAYMENT" || o.status === "FUNDED" || (o.service === "DELIVER" && o.status === "AWAITING_PICKUP")) && (
             <ActionButton label="Cancel order" path={`/admin/orders/${o.id}/cancel`} body={{ reason: "Cancelled by Groceryy" }} className="btn-danger w-full"

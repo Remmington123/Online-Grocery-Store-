@@ -57,6 +57,7 @@ export type Order = {
   items: OrderItem[];
   events: { id: string; type: string; message: string; createdAt: string }[];
   payments: Payment[];
+  photos: { id: string; kind: string; itemId: string | null; createdAt: string }[];
   customer: { id: string; name: string; phone: string };
   shopper: { id?: string; name: string; phone?: string } | null;
   driver: { id?: string; name: string; phone?: string } | null;

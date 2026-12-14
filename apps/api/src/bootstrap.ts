@@ -27,7 +27,8 @@ export async function createApp(): Promise<INestApplication> {
       }
       const type = req.headers["content-type"] ?? "";
       const hasBody = Number(req.headers["content-length"] ?? 0) > 0;
-      if (hasBody && !type.startsWith("application/json")) {
+      const isPhotoUpload = req.method === "POST" && /^\/orders\/[0-9a-f-]{36}\/photos/.test(req.path) && type.startsWith("multipart/form-data");
+      if (hasBody && !type.startsWith("application/json") && !isPhotoUpload) {
         res.status(415).json({ message: "Requests must be JSON" });
         return;
       }

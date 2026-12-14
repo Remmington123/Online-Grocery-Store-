@@ -30,6 +30,7 @@ export const orderInclude = {
   items: { orderBy: { sort: "asc" } },
   events: { orderBy: { createdAt: "asc" } },
   payments: { orderBy: { createdAt: "asc" } },
+  photos: { orderBy: { createdAt: "asc" }, select: { id: true, kind: true, itemId: true, createdAt: true } },
   customer: { select: { id: true, name: true, phone: true } },
   shopper: { select: { id: true, name: true, phone: true } },
   driver: { select: { id: true, name: true, phone: true } },

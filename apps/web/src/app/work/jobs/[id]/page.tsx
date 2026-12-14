@@ -7,6 +7,7 @@ import { ActionButton, AutoRefresh, StatusPill, Timeline } from "@/components/or
 import { apiGet, requireRole } from "@/lib/api-server";
 import { SERVICE_LABELS, type Order } from "@/lib/orders";
 import { ItemEditor, ReceiptForm, DeliverForm } from "./job-forms";
+import { PhotoStrip, PhotoUpload } from "@/components/photos";
 
 export const metadata: Metadata = { title: "Job" };
 
@@ -63,6 +64,13 @@ export default async function JobPage({ params }: PageProps<"/work/jobs/[id]">) 
                 </div>
               )}
               {o.actualGoodsMinor !== null && <p className="mt-3 text-sm">Receipt: <strong>{m(o.actualGoodsMinor)}</strong> ({o.receiptRef})</p>}
+              {["SHOPPING", "TOP_UP_REQUIRED", "AWAITING_PICKUP"].includes(o.status) && (
+                <div className="mt-4 flex flex-wrap gap-2 border-t border-stone-100 pt-4">
+                  <PhotoUpload orderId={o.id} kind="RECEIPT" label="Photo of receipt" />
+                  <PhotoUpload orderId={o.id} kind="ITEM" label="Photo of an item / shelf" />
+                </div>
+              )}
+              <div className="mt-3"><PhotoStrip photos={o.photos.filter((p) => ["RECEIPT", "ITEM", "SUBSTITUTION"].includes(p.kind))} title="Your photos" /></div>
             </section>
           )}
 
@@ -83,6 +91,13 @@ export default async function JobPage({ params }: PageProps<"/work/jobs/[id]">) 
               </div>
               {o.status === "AWAITING_PICKUP" && <ActionButton label="I've collected it" path={`/work/jobs/${o.id}/pickup`} />}
               {o.status === "OUT_FOR_DELIVERY" && <DeliverForm orderId={o.id} defaultName={o.dropoff.recipientName} />}
+              {(o.status === "OUT_FOR_DELIVERY" || o.status === "AWAITING_PICKUP") && (
+                <div className="flex flex-wrap gap-2">
+                  {o.status === "AWAITING_PICKUP" && <PhotoUpload orderId={o.id} kind="PICKUP" label="Photo at pickup" />}
+                  {o.status === "OUT_FOR_DELIVERY" && <PhotoUpload orderId={o.id} kind="DELIVERY" label="Proof of delivery photo" />}
+                </div>
+              )}
+              <PhotoStrip photos={o.photos.filter((p) => p.kind === "PICKUP" || p.kind === "DELIVERY")} title="Delivery photos" />
               {o.status === "DELIVERED" && <p className="font-semibold text-emerald-800">Delivered to {o.deliveredTo}. Thank you!</p>}
               {["FUNDED", "SHOPPER_ASSIGNED", "SHOPPING", "TOP_UP_REQUIRED"].includes(o.status) && <p className="text-stone-500">Not ready for collection yet. This page updates by itself.</p>}
             </section>

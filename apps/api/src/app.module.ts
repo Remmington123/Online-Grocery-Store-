@@ -8,6 +8,7 @@ import { PricingService } from "./pricing/pricing.service";
 import { AddressesController } from "./addresses/addresses.controller";
 import { AdminController, SupportController } from "./admin/admin.controller";
 import { HealthController } from "./health.controller";
+import { PhotoStorage, PhotosController } from "./photos/photos";
 import { LedgerService } from "./ledger/ledger.service";
 import { OrdersService } from "./orders/orders.service";
 import { AdminOrdersController, CustomerOrdersController, WalletController, WorkController } from "./orders/orders.controller";
@@ -26,7 +27,8 @@ import { AdminOrdersController, CustomerOrdersController, WalletController, Work
     WalletController,
     WorkController,
     AdminOrdersController,
+    PhotosController,
   ],
-  providers: [PricingService, LedgerService, OrdersService],
+  providers: [PricingService, LedgerService, OrdersService, PhotoStorage],
 })
 export class AppModule {}

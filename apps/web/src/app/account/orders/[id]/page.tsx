@@ -7,6 +7,7 @@ import { AutoRefresh, ItemPill, MoneyLines, StatusPill, Timeline, ActionButton }
 import { apiGet, requireRole } from "@/lib/api-server";
 import { SERVICE_LABELS, type Order } from "@/lib/orders";
 import { PayForm } from "./pay-form";
+import { PhotoStrip } from "@/components/photos";
 
 export const metadata: Metadata = { title: "Order" };
 
@@ -87,6 +88,7 @@ export default async function OrderPage({ params }: PageProps<"/account/orders/[
                           Swap: <strong>{it.subName}</strong> for {formatMoney(it.subPriceMinor ?? 0, o.currency)}
                           {it.subNote && <span className="text-stone-500"> · {it.subNote}</span>}
                         </p>
+                        <div className="mt-2"><PhotoStrip photos={o.photos.filter((p) => p.itemId === it.id)} title="" /></div>
                         {it.status === "SUB_PROPOSED" && (
                           <div className="mt-2 flex gap-2">
                             <ActionButton label="Accept swap" path={`/orders/${o.id}/items/${it.id}/decision`} body={{ approve: true }} className="btn-primary py-1.5 text-sm" />
@@ -107,6 +109,10 @@ export default async function OrderPage({ params }: PageProps<"/account/orders/[
               <p className="mt-1">{o.pickupName} · {o.pickupAddress}{o.pickupContact ? ` · ${o.pickupContact}` : ""}</p>
               <p className="mt-1 text-stone-600">{o.packageDesc}</p>
             </section>
+          )}
+
+          {o.photos.some((p) => !p.itemId) && (
+            <section className="card"><PhotoStrip photos={o.photos.filter((p) => !p.itemId)} title="Receipts & delivery photos" /></section>
           )}
 
           <section className="card">

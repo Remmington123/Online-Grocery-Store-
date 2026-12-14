@@ -347,6 +347,7 @@ model Order {
   items    OrderItem[]
   events   OrderEvent[]
   payments Payment[]
+  photos   Photo[]
 
   @@index([customerId, createdAt])
   @@index([status])
@@ -492,4 +493,33 @@ model LedgerEntry {
 
   @@index([accountId])
   @@map("ledger_entries")
+}
+
+// ================================================================ photos
+
+enum PhotoKind {
+  RECEIPT
+  SUBSTITUTION
+  ITEM
+  PICKUP
+  DELIVERY
+}
+
+/// Private images (receipts, proof of delivery). Files live outside the web root and are only
+/// served to people who can see the order. Swap to Cloudinary/S3 later by changing PhotoStorage.
+model Photo {
+  id         String    @id @default(uuid()) @db.Uuid
+  orderId    String    @map("order_id") @db.Uuid
+  itemId     String?   @map("item_id") @db.Uuid
+  kind       PhotoKind
+  uploaderId String    @map("uploader_id") @db.Uuid
+  storageKey String    @unique @map("storage_key")
+  mime       String
+  sizeBytes  Int       @map("size_bytes")
+  createdAt  DateTime  @default(now()) @map("created_at")
+
+  order Order @relation(fields: [orderId], references: [id], onDelete: Cascade)
+
+  @@index([orderId])
+  @@map("photos")
 }
