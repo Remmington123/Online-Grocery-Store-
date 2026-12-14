@@ -1,0 +1,28 @@
+{
+  "name": "groceryy",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Groceryy grocery shopping & delivery marketplace (Harare).",
+  "workspaces": [
+    "packages/*",
+    "apps/*"
+  ],
+  "scripts": {
+    "services:up": "docker compose up -d",
+    "services:down": "docker compose down",
+    "build:shared": "npm run build -w @groceryy/shared",
+    "db:migrate": "npm run db:migrate -w @groceryy/api",
+    "db:seed": "npm run db:seed -w @groceryy/api",
+    "dev": "npm run build:shared && concurrently -k -n shared,api,web -c gray,cyan,green \"npm run dev -w @groceryy/shared\" \"npm run dev -w @groceryy/api\" \"npm run dev -w @groceryy/web\"",
+    "build": "npm run build:shared && npm run build -w @groceryy/api && npm run build -w @groceryy/web",
+    "typecheck": "npm run build:shared && npm run typecheck --workspaces --if-present",
+    "lint": "npm run lint --workspaces --if-present",
+    "test": "npm run build:shared && npm run test --workspaces --if-present"
+  },
+  "devDependencies": {
+    "concurrently": "^9.0.0"
+  },
+  "engines": {
+    "node": ">=22"
+  }
+}

@@ -1,0 +1,8 @@
+export const ADMIN_NAV = [
+  { href: "/admin", label: "Overview" },
+  { href: "/admin/users", label: "Users & roles" },
+  { href: "/admin/fees", label: "Fees" },
+  { href: "/admin/zones", label: "Delivery zones" },
+  { href: "/admin/fx", label: "Exchange rate" },
+  { href: "/admin/audit", label: "Audit log" },
+];

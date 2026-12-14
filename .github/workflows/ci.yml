@@ -1,0 +1,43 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_USER: groceryy
+          POSTGRES_PASSWORD: groceryy_ci
+          POSTGRES_DB: groceryy
+        ports: ["5433:5432"]
+        options: >-
+          --health-cmd "pg_isready -U groceryy"
+          --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      DATABASE_URL: postgresql://groceryy:groceryy_ci@localhost:5433/groceryy?schema=public
+      SEED_ADMIN_NAME: CI Admin
+      SEED_ADMIN_PHONE: "0770000001"
+      SEED_ADMIN_PASSWORD: ci-admin-password-123
+      WEB_ORIGIN: http://localhost:3000
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm run build -w @groceryy/shared
+      - run: npm run test -w @groceryy/shared
+      - run: npx -w @groceryy/api prisma generate
+      - run: npm run db:deploy -w @groceryy/api
+      - run: npm run db:seed -w @groceryy/api
+      - run: npm run typecheck
+      - run: npm run lint -w @groceryy/web
+      - run: npm run test -w @groceryy/api
+      - run: npm run build -w @groceryy/web
