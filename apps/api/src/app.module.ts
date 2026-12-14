@@ -9,6 +9,8 @@ import { AddressesController } from "./addresses/addresses.controller";
 import { AdminController, SupportController } from "./admin/admin.controller";
 import { HealthController } from "./health.controller";
 import { PhotoStorage, PhotosController } from "./photos/photos";
+import { NotificationsService } from "./notifications/notifications.service";
+import { NotificationsController, OutboxController } from "./notifications/notifications.controller";
 import { LedgerService } from "./ledger/ledger.service";
 import { OrdersService } from "./orders/orders.service";
 import { AdminOrdersController, CustomerOrdersController, WalletController, WorkController } from "./orders/orders.controller";
@@ -28,7 +30,9 @@ import { AdminOrdersController, CustomerOrdersController, WalletController, Work
     WorkController,
     AdminOrdersController,
     PhotosController,
+    NotificationsController,
+    OutboxController,
   ],
-  providers: [PricingService, LedgerService, OrdersService, PhotoStorage],
+  providers: [PricingService, LedgerService, OrdersService, PhotoStorage, NotificationsService],
 })
 export class AppModule {}

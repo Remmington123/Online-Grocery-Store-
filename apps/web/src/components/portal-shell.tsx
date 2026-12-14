@@ -3,6 +3,7 @@ import { ROLE_LABELS, type Role } from "@groceryy/shared";
 import type { Me } from "@/lib/api-server";
 import { Logo } from "./logo";
 import { LogoutButton } from "./logout-button";
+import { NotificationBell } from "./notification-bell";
 
 const AREAS: { href: string; label: string; roles: Role[] }[] = [
   { href: "/account", label: "My account", roles: ["customer"] },
@@ -41,6 +42,7 @@ export function PortalShell({
             ))}
           </nav>
           <div className="ml-auto flex items-center gap-3 text-sm">
+            <NotificationBell />
             <span className="hidden text-stone-600 sm:inline">
               {me.name} · <span className="text-stone-400">{me.roles.map((r) => ROLE_LABELS[r]).join(", ")}</span>
             </span>

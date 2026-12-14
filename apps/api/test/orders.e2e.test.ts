@@ -195,13 +195,46 @@ describe("Deliver for Me", () => {
   });
 });
 
+describe("notifications", () => {
+  it("tells the customer, admins and staff about the events that matter to them", async () => {
+    const { id, code } = ok(
+      await call("POST", "/orders", customer, { service: "DELIVER", pickupName: "Courier", pickupAddress: "Msasa", packageDesc: "Box", addressId }),
+      201,
+    );
+    ok(await call("POST", `/orders/${id}/payments`, customer, { method: "ecocash", payerPhone: "0770000010", customerRef: "NOTE-1" }), 201);
+    const adminBox = ok(await call("GET", "/me/notifications", admin));
+    expect(adminBox.items[0].title).toBe(`Payment to check · ${code}`);
+    expect(adminBox.items[0].link).toBe(`/admin/orders/${id}`);
+
+    const o = ok(await call("GET", `/admin/orders/${id}`, admin));
+    ok(await call("POST", `/admin/payments/${o.payments[0].id}/confirm`, admin, { ref: "NOTE-OK" }));
+    const box = ok(await call("GET", "/me/notifications", customer));
+    expect(box.unread).toBeGreaterThan(0);
+    expect(box.items[0].title).toBe(`Payment received · ${code}`);
+    expect(box.items.some((n: { title: string }) => n.title.includes("Payment to check"))).toBe(false);
+
+    ok(await call("POST", `/admin/orders/${id}/assign`, admin, { driverId }));
+    expect(ok(await call("GET", "/me/notifications", driver)).items[0].title).toBe(`New delivery ${code}`);
+
+    ok(await call("POST", "/me/notifications/read-all", customer));
+    expect(ok(await call("GET", "/me/notifications", customer)).unread).toBe(0);
+
+    // the outbox has an SMS for the customer, and admins can see it; customers can't
+    const outbox = ok(await call("GET", "/admin/outbox", admin));
+    expect(outbox.some((m: { channel: string; body: string }) => m.channel === "SMS" && m.body.includes("Payment confirmed"))).toBe(true);
+    expect((await call("GET", "/admin/outbox", customer)).status).toBe(403);
+
+    ok(await call("POST", `/admin/orders/${id}/cancel`, admin, { reason: "test cleanup" }));
+  });
+});
+
 describe("photos", () => {
   const png = Buffer.from("89504e470d0a1a0a0000000d4948445200000001000000010806000000" + "1f15c4890000000d49444154789c6360000002000154a24f5d0000000049454e44ae426082", "hex");
   async function upload(cookie: string, orderId: string, kind: string, bytes: Buffer, name = "r.png") {
     const fd = new FormData();
     fd.append("photo", new Blob([new Uint8Array(bytes)]), name);
     const res = await fetch(`${base}/orders/${orderId}/photos?kind=${kind}`, { method: "POST", headers: { cookie }, body: fd });
-    return { status: res.status, body: await res.json() };
+    return { status: res.status, body: (await res.json()) as { id: string } };
   }
 
   it("shopper adds a receipt photo the customer can see; others can't", async () => {

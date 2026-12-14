@@ -17,6 +17,7 @@ import { PricingService } from "../pricing/pricing.service";
 import { AuditService } from "../audit/audit.service";
 import { LedgerService, acct } from "../ledger/ledger.service";
 import { activeProvider } from "../payments/providers";
+import { NotificationsService } from "../notifications/notifications.service";
 import type { AuthUser } from "../common/request";
 import type { Prisma } from "../generated/prisma/client";
 
@@ -47,12 +48,14 @@ export class OrdersService {
     private readonly pricing: PricingService,
     private readonly ledger: LedgerService,
     private readonly audit: AuditService,
+    private readonly notes: NotificationsService,
   ) {}
 
   // ------------------------------------------------------------------ helpers
 
   private async event(tx: Tx, orderId: string, type: string, message: string, actorId?: string | null) {
     await tx.orderEvent.create({ data: { orderId, type, message, actorId: actorId ?? null } });
+    await this.notes.forOrderEvent(tx, orderId, type, message, actorId);
   }
 
   /** Move an order between states only if it is still in an expected state (safe against double taps and races). */

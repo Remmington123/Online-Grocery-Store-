@@ -51,6 +51,7 @@ model User {
   ordersPlaced    Order[]          @relation("CustomerOrders")
   shoppingJobs    Order[]          @relation("ShopperOrders")
   deliveryJobs    Order[]          @relation("DriverOrders")
+  notifications   Notification[]
 
   @@map("users")
 }
@@ -522,4 +523,54 @@ model Photo {
 
   @@index([orderId])
   @@map("photos")
+}
+
+// ================================================================ notifications
+
+/// In-app inbox (the bell). Every notification is also queued for other channels in outbound_messages.
+model Notification {
+  id        String    @id @default(uuid()) @db.Uuid
+  userId    String    @map("user_id") @db.Uuid
+  title     String
+  body      String
+  link      String?
+  readAt    DateTime? @map("read_at")
+  createdAt DateTime  @default(now()) @map("created_at")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, createdAt])
+  @@map("notifications")
+}
+
+enum Channel {
+  EMAIL
+  SMS
+  WHATSAPP
+}
+
+enum OutboundStatus {
+  PENDING
+  SENT
+  FAILED
+  SKIPPED
+}
+
+/// Outbox: written in the same transaction as the business change, sent later by a worker,
+/// so a slow or failing email/SMS provider never blocks or rolls back an order.
+model OutboundMessage {
+  id        String         @id @default(uuid()) @db.Uuid
+  channel   Channel
+  to        String
+  subject   String?
+  body      String
+  status    OutboundStatus @default(PENDING)
+  attempts  Int            @default(0)
+  lastError String?        @map("last_error")
+  sendAfter DateTime       @default(now()) @map("send_after")
+  sentAt    DateTime?      @map("sent_at")
+  createdAt DateTime       @default(now()) @map("created_at")
+
+  @@index([status, sendAfter])
+  @@map("outbound_messages")
 }
