@@ -39,7 +39,12 @@ export default async function AccountPage() {
         </div>
       </div>
 
-      <div className="mt-5 grid gap-4 sm:grid-cols-2">
+      <div className="mt-5 grid gap-4 sm:grid-cols-3">
+        <Link href="/shop" className="card group hover:border-emerald-600">
+          <span className="pill bg-violet-100 text-violet-900">Real prices</span>
+          <h2 className="mt-2 text-xl font-bold group-hover:text-emerald-800">Shop Online →</h2>
+          <p className="mt-1 text-sm text-stone-600">Browse registered stores, add to cart and check out. The store packs it and we deliver.</p>
+        </Link>
         <Link href="/account/orders/new?service=ANYWHERE" className="card group hover:border-emerald-600">
           <span className="pill bg-emerald-100 text-emerald-900">Most popular</span>
           <h2 className="mt-2 text-xl font-bold group-hover:text-emerald-800">Shop Anywhere →</h2>

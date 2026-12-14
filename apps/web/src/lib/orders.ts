@@ -11,6 +11,8 @@ export type OrderItem = {
   subName: string | null;
   subPriceMinor: number | null;
   subNote: string | null;
+  productId?: string | null;
+  qty?: number | null;
 };
 
 export type Payment = {
@@ -28,8 +30,9 @@ export type Payment = {
 export type Order = {
   id: string;
   code: string;
-  service: "ANYWHERE" | "DELIVER";
+  service: "ONLINE" | "ANYWHERE" | "DELIVER";
   status: OrderStatus;
+  store?: { name: string; slug: string; phone: string | null } | null;
   currency: Currency;
   dropoff: { label: string; recipientName: string; recipientPhone: string; line1: string; suburb: string; city: string; landmark: string | null; zoneName: string };
   pickupName: string;
@@ -66,10 +69,12 @@ export type Order = {
 
 export type OrderSummary = Pick<Order, "id" | "code" | "service" | "status" | "pickupName" | "totalMinor" | "currency" | "createdAt">;
 
-export const SERVICE_LABELS = { ANYWHERE: "Shop Anywhere", DELIVER: "Deliver for Me" } as const;
+export const SERVICE_LABELS = { ONLINE: "Shop Online", ANYWHERE: "Shop Anywhere", DELIVER: "Deliver for Me" } as const;
 
 export const STATUS_TONE: Record<OrderStatus, string> = {
   AWAITING_PAYMENT: "bg-amber-100 text-amber-900",
+  STORE_REVIEW: "bg-sky-100 text-sky-900",
+  PREPARING: "bg-violet-100 text-violet-900",
   FUNDED: "bg-sky-100 text-sky-900",
   SHOPPER_ASSIGNED: "bg-sky-100 text-sky-900",
   SHOPPING: "bg-violet-100 text-violet-900",

@@ -7,6 +7,7 @@ import { NotificationBell } from "./notification-bell";
 
 const AREAS: { href: string; label: string; roles: Role[] }[] = [
   { href: "/account", label: "My account", roles: ["customer"] },
+  { href: "/shop", label: "Shop Online", roles: ["customer"] },
   { href: "/work", label: "My jobs", roles: ["shopper", "driver"] },
   { href: "/merchant", label: "My store", roles: ["merchant"] },
   { href: "/support", label: "Support desk", roles: ["support", "admin"] },

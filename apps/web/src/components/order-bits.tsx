@@ -56,10 +56,11 @@ export function MoneyLines({ order }: { order: Order }) {
   return (
     <div className="space-y-1 text-sm">
       {order.service === "ANYWHERE" && <Row label="Groceries (your budget)" v={m(order.goodsMinor)} />}
+      {order.service === "ONLINE" && <Row label="Groceries" v={m(order.goodsMinor)} />}
       {order.bufferMinor > 0 && <Row label="Price buffer (unspent part comes back)" v={m(order.bufferMinor)} />}
       {order.feeLines.map((f) => <Row key={f.type} label={f.label} v={m(f.amountMinor)} />)}
       <div className="flex justify-between border-t border-stone-100 pt-2 font-bold"><span>Paid up front</span><span className="tabular-nums">{m(order.totalMinor)}</span></div>
-      {order.actualGoodsMinor !== null && <Row label="Groceries actually cost" v={m(order.actualGoodsMinor)} />}
+      {order.actualGoodsMinor !== null && order.actualGoodsMinor !== order.goodsMinor && <Row label="Groceries actually cost" v={m(order.actualGoodsMinor)} />}
       {order.topUpMinor ? <Row label="Top-up" v={m(order.topUpMinor)} /> : null}
       {order.creditedMinor ? <div className="flex justify-between font-semibold text-emerald-800"><span>Credited to your Groceryy wallet</span><span className="tabular-nums">{m(order.creditedMinor)}</span></div> : null}
     </div>

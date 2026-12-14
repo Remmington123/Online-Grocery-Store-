@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { SUBSTITUTION_LABELS, SUBSTITUTION_PREFS, formatMoney, parseMajor, type Quote, type SubstitutionPref } from "@groceryy/shared";
@@ -72,6 +73,9 @@ export function NewOrderForm({ service, addresses }: { service: "ANYWHERE" | "DE
                 <label className="label" htmlFor="storeArea">Area or branch</label>
                 <input id="storeArea" name="storeArea" className="field" placeholder="e.g. Borrowdale Village" required />
               </div>
+              <p className="text-xs text-stone-500 sm:col-span-2">
+                Shop there often? <Link className="text-emerald-800 underline" href="/account/suggest-store" target="_blank">Suggest it for the platform</Link>. This order goes ahead either way.
+              </p>
             </section>
             <section className="card space-y-3">
               <h2 className="font-bold">2. Your list</h2>

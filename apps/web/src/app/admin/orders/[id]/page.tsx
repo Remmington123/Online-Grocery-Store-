@@ -117,6 +117,19 @@ export default async function AdminOrderPage({ params }: PageProps<"/admin/order
                 <p className="mt-2 text-sm text-amber-800">No receipt photo uploaded. Collect the paper receipt.</p>
               )}
             </section>
+          ) : o.service === "ONLINE" ? (
+            <section className="card">
+              <h2 className="text-lg font-bold">From {o.pickupName}</h2>
+              <p className="text-sm text-stone-500">{o.pickupAddress}{o.store?.phone ? ` · ${o.store.phone}` : ""}</p>
+              <ul className="mt-2 divide-y divide-stone-100 text-sm">
+                {o.items.map((it) => (
+                  <li key={it.id} className={`flex items-center gap-2 py-2 ${it.status === "UNAVAILABLE" ? "text-stone-400 line-through" : ""}`}>
+                    <span className="font-medium">{it.qty ?? it.quantity}× {it.name}</span>
+                    <span className="ml-auto tabular-nums">{m(it.estPriceMinor ?? 0)}</span>
+                  </li>
+                ))}
+              </ul>
+            </section>
           ) : (
             <section className="card text-sm">
               <h2 className="text-lg font-bold">Collect from</h2>
@@ -136,7 +149,7 @@ export default async function AdminOrderPage({ params }: PageProps<"/admin/order
           <section className="card"><h2 className="mb-2 text-lg font-bold">Money</h2><MoneyLines order={o} /></section>
           {o.photos.length > 0 && <section className="card"><PhotoStrip photos={o.photos} /></section>}
           <section className="card"><h2 className="mb-3 text-lg font-bold">Timeline</h2><Timeline events={o.events} /></section>
-          {(o.status === "AWAITING_PAYMENT" || o.status === "FUNDED" || (o.service === "DELIVER" && o.status === "AWAITING_PICKUP")) && (
+          {(o.status === "AWAITING_PAYMENT" || o.status === "FUNDED" || o.status === "STORE_REVIEW" || (o.service === "DELIVER" && o.status === "AWAITING_PICKUP")) && (
             <ActionButton label="Cancel order" path={`/admin/orders/${o.id}/cancel`} body={{ reason: "Cancelled by Groceryy" }} className="btn-danger w-full"
               confirmText="Cancel this order? Anything paid goes to the customer's Groceryy credit." />
           )}

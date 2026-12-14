@@ -15,6 +15,8 @@ type Money = {
   customerCreditMinor: number;
   pendingPayments: { count: number; amountMinor: number };
   goodwillMinor: number;
+  commissionMinor: number;
+  storePayablesMinor: number;
   cashoutsPendingMinor: number;
   approvals: { credits: number; cashouts: number };
   ledgerBalanced: boolean;
@@ -51,6 +53,8 @@ export default async function AdminHome() {
         ["Cash-outs to pay", usd(mo.cashoutsPendingMinor), "/admin/approvals"],
         ["Fees earned", usd(mo.feeRevenueMinor), null],
         ["Goodwill credit given", usd(mo.goodwillMinor), null],
+        ["Store commission earned", usd(mo.commissionMinor), null],
+        ["Owed to stores", usd(mo.storePayablesMinor), "/admin/stores"],
       ]
     : [];
 

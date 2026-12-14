@@ -20,7 +20,7 @@ export default async function OrderPage({ params }: PageProps<"/account/orders/[
   const credit = wallet.ok ? wallet.data.balanceMinor : 0;
   const pending = o.payments.find((p) => p.status === "PENDING");
   const needsPayment = o.status === "AWAITING_PAYMENT" || o.status === "TOP_UP_REQUIRED";
-  const canCancel = o.status === "AWAITING_PAYMENT" || o.status === "FUNDED" || (o.service === "DELIVER" && o.status === "AWAITING_PICKUP");
+  const canCancel = o.status === "AWAITING_PAYMENT" || o.status === "FUNDED" || (o.service === "DELIVER" && o.status === "AWAITING_PICKUP") || o.status === "STORE_REVIEW";
   const live = ACTIVE_STATUSES.includes(o.status) || o.status === "AWAITING_PAYMENT";
 
   return (
@@ -97,6 +97,24 @@ export default async function OrderPage({ params }: PageProps<"/account/orders/[
                         )}
                       </div>
                     )}
+                  </li>
+                ))}
+              </ul>
+            </section>
+          )}
+
+          {o.service === "ONLINE" && (
+            <section className="card">
+              <h2 className="text-lg font-bold">
+                From {o.store ? <Link className="hover:underline" href={`/shop/${o.store.slug}`}>{o.store.name}</Link> : o.pickupName}
+              </h2>
+              <ul className="mt-3 divide-y divide-stone-100">
+                {o.items.map((it) => (
+                  <li key={it.id} className={`flex flex-wrap items-center gap-2 py-2.5 text-sm ${it.status === "UNAVAILABLE" ? "text-stone-400 line-through" : ""}`}>
+                    <span className="font-medium">{it.name}</span>
+                    <span className="text-stone-500">× {it.qty ?? it.quantity}</span>
+                    {it.status === "UNAVAILABLE" && <span className="pill bg-stone-200 text-stone-700 no-underline">Out of stock, refunded</span>}
+                    <span className="ml-auto tabular-nums">{formatMoney(it.estPriceMinor ?? 0, o.currency)}</span>
                   </li>
                 ))}
               </ul>
