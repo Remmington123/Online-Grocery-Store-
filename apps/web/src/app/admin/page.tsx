@@ -1,18 +1,32 @@
 import type { Metadata } from "next";
 import Link from "next/link";
+import { formatMoney } from "@groceryy/shared";
 import { PortalShell, ComingSoon } from "@/components/portal-shell";
 import { apiGet, requireRole } from "@/lib/api-server";
 import { ADMIN_NAV } from "./nav";
 
 export const metadata: Metadata = { title: "Admin" };
 
+type Money = {
+  businessCashMinor: number;
+  depositsHeldMinor: number;
+  feeRevenueMinor: number;
+  floatsOutstandingMinor: number;
+  customerCreditMinor: number;
+  pendingPayments: { count: number; amountMinor: number };
+  ledgerBalanced: boolean;
+};
+
 type Overview = Record<"customers" | "merchants" | "shoppers" | "drivers" | "support" | "admins" | "zones" | "feeRules" | "suspended", number>;
 
 export default async function AdminHome() {
   const me = await requireRole(["admin"], "/admin");
-  const r = await apiGet<Overview>("/admin/overview");
+  const [r, money] = await Promise.all([apiGet<Overview>("/admin/overview"), apiGet<Money>("/admin/money")]);
   const o = r.ok ? r.data : null;
-  const tiles: [string, number | undefined, string][] = [
+  const mo = money.ok ? money.data : null;
+  const usd = (n: number) => formatMoney(n, "USD");
+
+  const people: [string, number | undefined, string][] = [
     ["Customers", o?.customers, "/admin/users?role=customer"],
     ["Personal shoppers", o?.shoppers, "/admin/users?role=shopper"],
     ["Delivery partners", o?.drivers, "/admin/users?role=driver"],
@@ -22,12 +36,52 @@ export default async function AdminHome() {
     ["Active delivery zones", o?.zones, "/admin/zones"],
     ["Active fee rules", o?.feeRules, "/admin/fees"],
   ];
+
+  const moneyTiles: [string, string, string | null][] = mo
+    ? [
+        ["Payments to check", `${mo.pendingPayments.count} · ${usd(mo.pendingPayments.amountMinor)}`, "/admin/orders?status=AWAITING_PAYMENT"],
+        ["Business cash", usd(mo.businessCashMinor), null],
+        ["Customer deposits held", usd(mo.depositsHeldMinor), null],
+        ["Floats with shoppers", usd(mo.floatsOutstandingMinor), null],
+        ["Customer credit owed", usd(mo.customerCreditMinor), null],
+        ["Fees earned", usd(mo.feeRevenueMinor), null],
+      ]
+    : [];
+
   return (
     <PortalShell me={me} active="/admin" subnav={ADMIN_NAV}>
       <h1 className="text-2xl font-bold">Platform overview</h1>
-      {!o && <p className="error-box mt-4">Couldn&apos;t load figures — is the API running?</p>}
-      <div className="mt-5 grid grid-cols-2 gap-3 md:grid-cols-4">
-        {tiles.map(([label, n, href]) => (
+      {!o && <p className="error-box mt-4">Couldn&apos;t load figures. Is the API running?</p>}
+
+      {mo && (
+        <section className="mt-5">
+          <div className="flex items-center gap-3">
+            <h2 className="text-lg font-bold">Money (USD)</h2>
+            <span className={`pill ${mo.ledgerBalanced ? "bg-emerald-100 text-emerald-900" : "bg-red-100 text-red-900"}`}>
+              {mo.ledgerBalanced ? "Ledger balanced" : "Ledger out of balance!"}
+            </span>
+          </div>
+          <div className="mt-3 grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-6">
+            {moneyTiles.map(([label, value, href]) => {
+              const inner = (
+                <>
+                  <p className="text-sm text-stone-500">{label}</p>
+                  <p className="mt-1 text-xl font-extrabold tabular-nums">{value}</p>
+                </>
+              );
+              return href ? (
+                <Link key={label} href={href} className="card hover:border-emerald-600">{inner}</Link>
+              ) : (
+                <div key={label} className="card">{inner}</div>
+              );
+            })}
+          </div>
+        </section>
+      )}
+
+      <h2 className="mt-6 text-lg font-bold">People & settings</h2>
+      <div className="mt-3 grid grid-cols-2 gap-3 md:grid-cols-4">
+        {people.map(([label, n, href]) => (
           <Link key={label} href={href} className="card hover:border-emerald-600">
             <p className="text-sm text-stone-500">{label}</p>
             <p className="mt-1 text-3xl font-extrabold tabular-nums">{n ?? "–"}</p>
@@ -35,7 +89,11 @@ export default async function AdminHome() {
         ))}
       </div>
       <div className="mt-6 grid gap-4 md:grid-cols-2">
-        <ComingSoon phase="Phase 1" title="Orders & money" items={["Orders by status, cancellations", "Revenue, commissions, pending payments, refunds", "Shopper floats outstanding and shopping expenses", "Manual assignment of shoppers and drivers"]} />
+        <ComingSoon
+          phase="Phase 1 · next"
+          title="Still to come in Phase 1"
+          items={["Online payments (Pesepay or the provider you choose) alongside manual", "Receipt and delivery photos", "SMS / email notifications", "Support tickets and cash refunds"]}
+        />
         <ComingSoon phase="Phase 2–3" title="Stores & performance" items={["Store registration requests", "Shopper and delivery performance", "Complaints, reports and exports"]} />
       </div>
     </PortalShell>

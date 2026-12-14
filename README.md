@@ -53,3 +53,11 @@ npm run lint
 ```
 
 CI (`.github/workflows/ci.yml`) runs all of these against a fresh Postgres on every push.
+
+## Phase 1 so far: Shop Anywhere & Deliver for Me
+
+* **Customer** (`/account`): start a Shop Anywhere list or a Deliver for Me request, see the up-front total, pay and enter the reference, accept or decline swaps, follow progress live, and get unspent money back as Groceryy credit.
+* **Admin** (`/admin/orders`): confirm payments, assign a shopper (recording the float sent to them, within their limit) and a driver, close floats when the shopper returns the change, cancel with a full credit. The overview shows money held and checks that the ledger balances.
+* **Shopper / driver** (`/work`): mark items found, not available or suggest a swap; enter the receipt; collect; mark delivered.
+* **Payments** go through a provider adapter (`apps/api/src/payments/providers.ts`). Today only the **manual** provider exists: the customer pays our EcoCash/InnBucks/bank and an admin confirms. Pesepay (or another provider) is added as a new adapter once chosen; capability flags stay `false` until confirmed with the provider.
+* **Money** is recorded in a double-entry ledger (`ledger_*` tables). Balances are always calculated from entries, and each business event can only be posted once.

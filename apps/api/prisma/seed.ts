@@ -66,10 +66,16 @@ async function main() {
       ["Demo Shopper-Driver", "0770000014", ["shopper", "driver"]],
       ["Demo Support", "0770000015", ["support"]],
     ];
-    for (const [name, p, roles] of demo) await upsertUser(name, normaliseZwPhone(p)!, demoPassword, roles);
+    for (const [name, p, roles] of demo) {
+      const u = await upsertUser(name, normaliseZwPhone(p)!, demoPassword, roles);
+      if (roles.includes("shopper")) await prisma.staffProfile.updateMany({ where: { userId: u.id, maxFloatMinor: 0 }, data: { maxFloatMinor: DEMO_FLOAT_CAP } });
+    }
     console.log(`Demo accounts 0770000010-15 ready (password: ${demoPassword}) — development only`);
   }
 }
+
+/** Demo shoppers may carry up to $200 of company money at once. Real staff start at 0 until an admin sets a limit. */
+const DEMO_FLOAT_CAP = 200_00;
 
 async function upsertUser(name: string, phone: string, password: string, roles: Role[]) {
   const user = await prisma.user.upsert({
@@ -89,7 +95,7 @@ async function upsertUser(name: string, phone: string, password: string, roles: 
   if (roles.includes("shopper") || roles.includes("driver")) {
     await prisma.staffProfile.upsert({
       where: { userId: user.id },
-      create: { userId: user.id, canShop: roles.includes("shopper"), canDrive: roles.includes("driver") },
+      create: { userId: user.id, canShop: roles.includes("shopper"), canDrive: roles.includes("driver"), maxFloatMinor: DEMO_FLOAT_CAP },
       update: {},
     });
   }

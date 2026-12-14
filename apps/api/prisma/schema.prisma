@@ -39,8 +39,8 @@ model User {
   createdAt       DateTime   @default(now()) @map("created_at")
   updatedAt       DateTime   @updatedAt @map("updated_at")
 
-  roles           UserRole[] @relation("UserRoles")
-  grantedRoles    UserRole[] @relation("RoleGrants")
+  roles           UserRole[]       @relation("UserRoles")
+  grantedRoles    UserRole[]       @relation("RoleGrants")
   sessions        Session[]
   customerProfile CustomerProfile?
   staffProfile    StaffProfile?
@@ -48,13 +48,16 @@ model User {
   auditLogs       AuditLog[]
   feeRulesSet     FeeRule[]
   fxRatesSet      FxRate[]
+  ordersPlaced    Order[]          @relation("CustomerOrders")
+  shoppingJobs    Order[]          @relation("ShopperOrders")
+  deliveryJobs    Order[]          @relation("DriverOrders")
 
   @@map("users")
 }
 
 model Role {
-  id    String    @id @default(uuid()) @db.Uuid
-  code  RoleCode  @unique
+  id    String     @id @default(uuid()) @db.Uuid
+  code  RoleCode   @unique
   users UserRole[]
 
   @@map("roles")
@@ -98,10 +101,10 @@ enum SubstitutionPref {
 }
 
 model CustomerProfile {
-  userId                   String           @id @map("user_id") @db.Uuid
-  defaultAddressId         String?          @unique @map("default_address_id") @db.Uuid
-  defaultSubstitutionPref  SubstitutionPref @default(CONTACT_ME) @map("default_substitution_pref")
-  marketingOptIn           Boolean          @default(false) @map("marketing_opt_in")
+  userId                  String           @id @map("user_id") @db.Uuid
+  defaultAddressId        String?          @unique @map("default_address_id") @db.Uuid
+  defaultSubstitutionPref SubstitutionPref @default(CONTACT_ME) @map("default_substitution_pref")
+  marketingOptIn          Boolean          @default(false) @map("marketing_opt_in")
 
   user           User     @relation(fields: [userId], references: [id], onDelete: Cascade)
   defaultAddress Address? @relation("DefaultAddress", fields: [defaultAddressId], references: [id], onDelete: SetNull)
@@ -124,20 +127,20 @@ enum Availability {
 }
 
 model StaffProfile {
-  userId              String       @id @map("user_id") @db.Uuid
-  nationalIdVerified  Boolean      @default(false) @map("national_id_verified")
-  canShop             Boolean      @default(false) @map("can_shop")
-  canDrive            Boolean      @default(false) @map("can_drive")
-  vehicleType         VehicleType  @default(NONE) @map("vehicle_type")
-  vehicleReg          String?      @map("vehicle_reg")
-  homeZoneId          String?      @map("home_zone_id") @db.Uuid
-  maxFloatMinor       Int          @default(0) @map("max_float_minor")
-  availability        Availability @default(OFFLINE)
-  ratingAvg           Decimal?     @map("rating_avg") @db.Decimal(3, 2)
-  ratingCount         Int          @default(0) @map("rating_count")
-  lastLat             Float?       @map("last_lat")
-  lastLng             Float?       @map("last_lng")
-  lastSeenAt          DateTime?    @map("last_seen_at")
+  userId             String       @id @map("user_id") @db.Uuid
+  nationalIdVerified Boolean      @default(false) @map("national_id_verified")
+  canShop            Boolean      @default(false) @map("can_shop")
+  canDrive           Boolean      @default(false) @map("can_drive")
+  vehicleType        VehicleType  @default(NONE) @map("vehicle_type")
+  vehicleReg         String?      @map("vehicle_reg")
+  homeZoneId         String?      @map("home_zone_id") @db.Uuid
+  maxFloatMinor      Int          @default(0) @map("max_float_minor")
+  availability       Availability @default(OFFLINE)
+  ratingAvg          Decimal?     @map("rating_avg") @db.Decimal(3, 2)
+  ratingCount        Int          @default(0) @map("rating_count")
+  lastLat            Float?       @map("last_lat")
+  lastLng            Float?       @map("last_lng")
+  lastSeenAt         DateTime?    @map("last_seen_at")
 
   user     User  @relation(fields: [userId], references: [id], onDelete: Cascade)
   homeZone Zone? @relation(fields: [homeZoneId], references: [id])
@@ -162,9 +165,9 @@ model Address {
   createdAt      DateTime @default(now()) @map("created_at")
   updatedAt      DateTime @updatedAt @map("updated_at")
 
-  user            User             @relation(fields: [userId], references: [id], onDelete: Cascade)
-  zone            Zone?            @relation(fields: [zoneId], references: [id])
-  defaultOf       CustomerProfile? @relation("DefaultAddress")
+  user      User             @relation(fields: [userId], references: [id], onDelete: Cascade)
+  zone      Zone?            @relation(fields: [zoneId], references: [id])
+  defaultOf CustomerProfile? @relation("DefaultAddress")
 
   @@index([userId])
   @@map("addresses")
@@ -274,4 +277,219 @@ model AuditLog {
   @@index([entityType, entityId])
   @@index([createdAt])
   @@map("audit_logs")
+}
+
+// ================================================================ Phase 1: orders
+
+enum OrderService {
+  ANYWHERE
+  DELIVER
+}
+
+/// One status for both services. Deliver for Me skips the shopping states.
+enum OrderStatus {
+  AWAITING_PAYMENT
+  FUNDED
+  SHOPPER_ASSIGNED
+  SHOPPING
+  TOP_UP_REQUIRED
+  AWAITING_PICKUP
+  OUT_FOR_DELIVERY
+  DELIVERED
+  CANCELLED
+}
+
+model Order {
+  id               String           @id @default(uuid()) @db.Uuid
+  code             String           @unique // GR-7K2QH9, what people read out on the phone
+  service          OrderService
+  status           OrderStatus      @default(AWAITING_PAYMENT)
+  customerId       String           @map("customer_id") @db.Uuid
+  shopperId        String?          @map("shopper_id") @db.Uuid
+  driverId         String?          @map("driver_id") @db.Uuid
+  currency         Currency         @default(USD)
+  fxRate           Decimal?         @map("fx_rate") @db.Decimal(18, 6) // snapshot when currency is ZWG
+  zoneId           String?          @map("zone_id") @db.Uuid
+  /// Delivery destination, copied from the address book so later edits don't change this order.
+  dropoff          Json
+  /// Shop Anywhere: the shop. Deliver for Me: the pickup point.
+  pickupName       String           @map("pickup_name")
+  pickupAddress    String           @map("pickup_address")
+  pickupContact    String?          @map("pickup_contact")
+  packageDesc      String?          @map("package_desc")
+  substitutionPref SubstitutionPref @default(CONTACT_ME) @map("substitution_pref")
+  notes            String?
+  priority         Boolean          @default(false)
+  // Money snapshot taken at checkout (minor units)
+  goodsMinor       Int              @map("goods_minor")
+  bufferMinor      Int              @map("buffer_minor")
+  feesMinor        Int              @map("fees_minor")
+  totalMinor       Int              @map("total_minor")
+  feeLines         Json             @map("fee_lines")
+  // Reconciliation (Shop Anywhere)
+  floatMinor       Int?             @map("float_minor") // handed to the shopper
+  floatRef         String?          @map("float_ref")
+  floatReturnedAt  DateTime?        @map("float_returned_at")
+  actualGoodsMinor Int?             @map("actual_goods_minor") // receipt total
+  receiptRef       String?          @map("receipt_ref")
+  receiptFlagged   Boolean          @default(false) @map("receipt_flagged")
+  topUpMinor       Int?             @map("top_up_minor")
+  creditedMinor    Int?             @map("credited_minor") // change credited to the wallet
+  deliveredTo      String?          @map("delivered_to")
+  cancelReason     String?          @map("cancel_reason")
+  createdAt        DateTime         @default(now()) @map("created_at")
+  updatedAt        DateTime         @updatedAt @map("updated_at")
+  deliveredAt      DateTime?        @map("delivered_at")
+
+  customer User         @relation("CustomerOrders", fields: [customerId], references: [id])
+  shopper  User?        @relation("ShopperOrders", fields: [shopperId], references: [id])
+  driver   User?        @relation("DriverOrders", fields: [driverId], references: [id])
+  items    OrderItem[]
+  events   OrderEvent[]
+  payments Payment[]
+
+  @@index([customerId, createdAt])
+  @@index([status])
+  @@index([shopperId])
+  @@index([driverId])
+  @@map("orders")
+}
+
+enum ItemStatus {
+  PENDING
+  FOUND
+  UNAVAILABLE
+  SUB_PROPOSED
+  SUB_APPROVED
+  SUB_REJECTED
+}
+
+model OrderItem {
+  id               String     @id @default(uuid()) @db.Uuid
+  orderId          String     @map("order_id") @db.Uuid
+  sort             Int
+  name             String
+  quantity         String // "2", "1 kg", "a dozen": free text on purpose
+  note             String?
+  estPriceMinor    Int?       @map("est_price_minor")
+  status           ItemStatus @default(PENDING)
+  actualPriceMinor Int?       @map("actual_price_minor")
+  subName          String?    @map("sub_name")
+  subPriceMinor    Int?       @map("sub_price_minor")
+  subNote          String?    @map("sub_note")
+  decidedAt        DateTime?  @map("decided_at")
+
+  order Order @relation(fields: [orderId], references: [id], onDelete: Cascade)
+
+  @@index([orderId])
+  @@map("order_items")
+}
+
+/// The order timeline the customer sees, and an operational history for support.
+model OrderEvent {
+  id        String   @id @default(uuid()) @db.Uuid
+  orderId   String   @map("order_id") @db.Uuid
+  type      String
+  message   String
+  actorId   String?  @map("actor_id") @db.Uuid
+  createdAt DateTime @default(now()) @map("created_at")
+
+  order Order @relation(fields: [orderId], references: [id], onDelete: Cascade)
+
+  @@index([orderId, createdAt])
+  @@map("order_events")
+}
+
+enum PaymentStatus {
+  PENDING
+  CONFIRMED
+  FAILED
+  CANCELLED
+}
+
+enum PaymentPurpose {
+  DEPOSIT
+  TOP_UP
+}
+
+model Payment {
+  id          String         @id @default(uuid()) @db.Uuid
+  orderId     String         @map("order_id") @db.Uuid
+  purpose     PaymentPurpose
+  provider    String // "manual" today; "pesepay" etc. later
+  method      String // "ecocash", "innbucks", "cash", ...
+  currency    Currency
+  amountMinor Int            @map("amount_minor")
+  status      PaymentStatus  @default(PENDING)
+  payerPhone  String?        @map("payer_phone")
+  customerRef String?        @map("customer_ref") // reference the customer typed in
+  providerRef String?        @map("provider_ref") // confirmed reference
+  pollUrl     String?        @map("poll_url")
+  confirmedBy String?        @map("confirmed_by") @db.Uuid
+  confirmedAt DateTime?      @map("confirmed_at")
+  createdAt   DateTime       @default(now()) @map("created_at")
+  updatedAt   DateTime       @updatedAt @map("updated_at")
+
+  order  Order          @relation(fields: [orderId], references: [id])
+  events PaymentEvent[]
+
+  @@index([orderId])
+  @@index([status])
+  @@map("payments")
+}
+
+model PaymentEvent {
+  id         String   @id @default(uuid()) @db.Uuid
+  paymentId  String   @map("payment_id") @db.Uuid
+  source     String // CUSTOMER, ADMIN, CALLBACK, POLL
+  payload    Json
+  receivedAt DateTime @default(now()) @map("received_at")
+
+  payment Payment @relation(fields: [paymentId], references: [id], onDelete: Cascade)
+
+  @@index([paymentId])
+  @@map("payment_events")
+}
+
+// ================================================================ ledger
+
+/// Double-entry ledger. Each transaction's entries sum to zero (positive = debit).
+/// Balances are always computed from entries, never stored or edited.
+model LedgerAccount {
+  id       String   @id @default(uuid()) @db.Uuid
+  code     String   @unique // e.g. wallet:{userId}:USD, cash:manual:USD
+  currency Currency
+
+  entries LedgerEntry[]
+
+  @@map("ledger_accounts")
+}
+
+model LedgerTransaction {
+  id        String   @id @default(uuid()) @db.Uuid
+  type      String // PAYMENT, FLOAT_ISSUED, RECEIPT, FLOAT_RETURNED, SETTLE, CANCEL_CREDIT
+  orderId   String?  @map("order_id") @db.Uuid
+  memo      String
+  createdBy String?  @map("created_by") @db.Uuid
+  /// Stops the same business event being posted twice (double taps, retries).
+  idemKey   String   @unique @map("idem_key")
+  createdAt DateTime @default(now()) @map("created_at")
+
+  entries LedgerEntry[]
+
+  @@index([orderId])
+  @@map("ledger_transactions")
+}
+
+model LedgerEntry {
+  id            String @id @default(uuid()) @db.Uuid
+  transactionId String @map("transaction_id") @db.Uuid
+  accountId     String @map("account_id") @db.Uuid
+  amountMinor   Int    @map("amount_minor") // + debit, - credit
+
+  transaction LedgerTransaction @relation(fields: [transactionId], references: [id])
+  account     LedgerAccount     @relation(fields: [accountId], references: [id])
+
+  @@index([accountId])
+  @@map("ledger_entries")
 }

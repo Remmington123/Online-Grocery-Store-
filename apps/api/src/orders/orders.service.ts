@@ -1,0 +1,510 @@
+import { BadRequestException, ConflictException, ForbiddenException, Injectable, NotFoundException } from "@nestjs/common";
+import { randomInt } from "node:crypto";
+import {
+  autoAcceptSub,
+  formatMoney,
+  hasAnyRole,
+  receiptLooksWrong,
+  reconcile,
+  type CreateOrderInput,
+  type OrderStatus,
+  type SubstitutionPref,
+} from "@groceryy/shared";
+import type { z } from "zod";
+import type { createOrderSchema, itemUpdateSchema, receiptSchema, submitPaymentSchema, assignSchema } from "@groceryy/shared";
+import { PrismaService } from "../prisma/prisma.service";
+import { PricingService } from "../pricing/pricing.service";
+import { AuditService } from "../audit/audit.service";
+import { LedgerService, acct } from "../ledger/ledger.service";
+import { activeProvider } from "../payments/providers";
+import type { AuthUser } from "../common/request";
+import type { Prisma } from "../generated/prisma/client";
+
+type Tx = Prisma.TransactionClient;
+type CreateInput = z.output<typeof createOrderSchema>;
+
+const CODE_CHARS = "ABCDEFGHJKMNPQRSTUVWXYZ23456789"; // no 0/O, 1/I/L: easy to read out on the phone
+const newCode = () => "GR-" + Array.from({ length: 6 }, () => CODE_CHARS[randomInt(CODE_CHARS.length)]).join("");
+
+export const orderInclude = {
+  items: { orderBy: { sort: "asc" } },
+  events: { orderBy: { createdAt: "asc" } },
+  payments: { orderBy: { createdAt: "asc" } },
+  customer: { select: { id: true, name: true, phone: true } },
+  shopper: { select: { id: true, name: true, phone: true } },
+  driver: { select: { id: true, name: true, phone: true } },
+} satisfies Prisma.OrderInclude;
+
+export type FullOrder = Prisma.OrderGetPayload<{ include: typeof orderInclude }>;
+
+@Injectable()
+export class OrdersService {
+  readonly provider = activeProvider();
+
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly pricing: PricingService,
+    private readonly ledger: LedgerService,
+    private readonly audit: AuditService,
+  ) {}
+
+  // ------------------------------------------------------------------ helpers
+
+  private async event(tx: Tx, orderId: string, type: string, message: string, actorId?: string | null) {
+    await tx.orderEvent.create({ data: { orderId, type, message, actorId: actorId ?? null } });
+  }
+
+  /** Move an order between states only if it is still in an expected state (safe against double taps and races). */
+  private async transition(tx: Tx, orderId: string, from: OrderStatus[], to: OrderStatus, data: Prisma.OrderUncheckedUpdateManyInput = {}) {
+    const r = await tx.order.updateMany({ where: { id: orderId, status: { in: from } }, data: { ...data, status: to } });
+    if (r.count !== 1) throw new ConflictException("This order has changed. Refresh and try again.");
+  }
+
+  async load(id: string): Promise<FullOrder> {
+    const o = await this.prisma.order.findUnique({ where: { id }, include: orderInclude });
+    if (!o) throw new NotFoundException("Order not found");
+    return o;
+  }
+
+  /** Who may see an order: its customer, its assigned shopper/driver, support and admin. */
+  async loadFor(user: AuthUser, id: string): Promise<FullOrder> {
+    const o = await this.load(id).catch(() => null);
+    const allowed =
+      o &&
+      (o.customerId === user.id ||
+        o.shopperId === user.id ||
+        o.driverId === user.id ||
+        hasAnyRole(user.roles, ["admin", "support"]));
+    if (!o || !allowed) throw new NotFoundException("Order not found");
+    return o;
+  }
+
+  // ------------------------------------------------------------------ customer
+
+  async create(user: AuthUser, input: CreateInput) {
+    const address = await this.prisma.address.findFirst({ where: { id: input.addressId, userId: user.id }, include: { zone: true } });
+    if (!address) throw new BadRequestException("Choose one of your saved addresses");
+    if (!address.zoneId || !address.zone?.active) throw new BadRequestException(`We don't deliver to ${address.suburb} yet.`);
+
+    const goodsMinor = input.service === "ANYWHERE" ? input.budgetMinor : 0;
+    const q = await this.pricing.quote({ service: input.service, zoneId: address.zoneId, currency: "USD", goodsMinor, priority: input.priority });
+    if (q.belowMinimum) throw new BadRequestException(`The minimum budget is ${formatMoney(q.minimumOrderMinor, "USD")}.`);
+
+    const dropoff = {
+      label: address.label,
+      recipientName: address.recipientName,
+      recipientPhone: address.recipientPhone,
+      line1: address.line1,
+      suburb: address.suburb,
+      city: address.city,
+      landmark: address.landmark,
+      instructions: address.instructions,
+      zoneName: address.zone.name,
+    };
+
+    for (let attempt = 0; attempt < 5; attempt++) {
+      try {
+        return await this.prisma.$transaction(async (tx) => {
+          const order = await tx.order.create({
+            data: {
+              code: newCode(),
+              service: input.service,
+              customerId: user.id,
+              currency: "USD",
+              zoneId: address.zoneId,
+              dropoff,
+              pickupName: input.service === "ANYWHERE" ? input.storeName : input.pickupName,
+              pickupAddress: input.service === "ANYWHERE" ? input.storeArea : input.pickupAddress,
+              pickupContact: input.service === "DELIVER" ? input.pickupContact : null,
+              packageDesc: input.service === "DELIVER" ? input.packageDesc : null,
+              substitutionPref: input.service === "ANYWHERE" ? input.substitutionPref : "NEVER",
+              notes: input.notes,
+              priority: input.priority,
+              goodsMinor: q.goodsMinor,
+              bufferMinor: q.bufferMinor,
+              feesMinor: q.feesTotalMinor,
+              totalMinor: q.totalMinor,
+              feeLines: q.fees,
+              items:
+                input.service === "ANYWHERE"
+                  ? { create: input.items.map((it, i) => ({ sort: i, name: it.name, quantity: it.quantity, note: it.note, estPriceMinor: it.estPriceMinor })) }
+                  : undefined,
+            },
+          });
+          await this.event(tx, order.id, "CREATED", "Order placed. Waiting for payment.", user.id);
+          return order;
+        });
+      } catch (e) {
+        if ((e as { code?: string }).code === "P2002" && attempt < 4) continue; // order code collision: try another
+        throw e;
+      }
+    }
+    throw new Error("unreachable");
+  }
+
+  listForCustomer(userId: string) {
+    return this.prisma.order.findMany({
+      where: { customerId: userId },
+      orderBy: { createdAt: "desc" },
+      take: 50,
+      select: { id: true, code: true, service: true, status: true, pickupName: true, totalMinor: true, currency: true, createdAt: true },
+    });
+  }
+
+  /** Customer says they've paid (manual provider) — or, with an online provider later, starts the payment. */
+  async submitPayment(user: AuthUser, orderId: string, input: z.output<typeof submitPaymentSchema>) {
+    const order = await this.loadFor(user, orderId);
+    if (order.customerId !== user.id) throw new ForbiddenException();
+    const purpose = order.status === "AWAITING_PAYMENT" ? "DEPOSIT" : order.status === "TOP_UP_REQUIRED" ? "TOP_UP" : null;
+    if (!purpose) throw new ConflictException("This order doesn't need a payment right now.");
+    const amountMinor = purpose === "DEPOSIT" ? order.totalMinor : order.topUpMinor!;
+
+    await this.prisma.$transaction(async (tx) => {
+      const pending = await tx.payment.findFirst({ where: { orderId, purpose, status: "PENDING" } });
+      const data = { method: input.method, payerPhone: input.payerPhone, customerRef: input.customerRef };
+      const payment = pending
+        ? await tx.payment.update({ where: { id: pending.id }, data }) // re-submitting just corrects the reference
+        : await tx.payment.create({ data: { orderId, purpose, provider: this.provider.code, currency: order.currency, amountMinor, ...data } });
+      await tx.paymentEvent.create({ data: { paymentId: payment.id, source: "CUSTOMER", payload: data } });
+      if (!pending) await this.event(tx, orderId, "PAYMENT_SUBMITTED", `Payment of ${formatMoney(amountMinor, order.currency)} submitted (ref ${input.customerRef}). We're checking it.`, user.id);
+    });
+    return this.load(orderId);
+  }
+
+  async decideSubstitution(user: AuthUser, orderId: string, itemId: string, approve: boolean) {
+    const order = await this.loadFor(user, orderId);
+    if (order.customerId !== user.id) throw new ForbiddenException();
+    await this.prisma.$transaction(async (tx) => {
+      const r = await tx.orderItem.updateMany({
+        where: { id: itemId, orderId, status: "SUB_PROPOSED", order: { status: "SHOPPING" } },
+        data: approve ? { status: "SUB_APPROVED", decidedAt: new Date() } : { status: "SUB_REJECTED", decidedAt: new Date(), actualPriceMinor: null },
+      });
+      if (r.count !== 1) throw new ConflictException("That swap has already been decided.");
+      if (approve) {
+        const it = await tx.orderItem.findUniqueOrThrow({ where: { id: itemId } });
+        await tx.orderItem.update({ where: { id: itemId }, data: { actualPriceMinor: it.subPriceMinor } });
+      }
+      const item = await tx.orderItem.findUniqueOrThrow({ where: { id: itemId } });
+      await this.event(tx, orderId, approve ? "SUB_APPROVED" : "SUB_REJECTED", `${approve ? "Accepted" : "Declined"} swap: ${item.name} → ${item.subName}.`, user.id);
+    });
+    return this.load(orderId);
+  }
+
+  async cancel(user: AuthUser, orderId: string, reason: string) {
+    const order = await this.loadFor(user, orderId);
+    const staff = hasAnyRole(user.roles, ["admin"]);
+    if (order.customerId !== user.id && !staff) throw new ForbiddenException();
+    await this.prisma.$transaction(async (tx) => {
+      if (order.status === "AWAITING_PAYMENT") {
+        await this.transition(tx, orderId, ["AWAITING_PAYMENT"], "CANCELLED", { cancelReason: reason });
+        await tx.payment.updateMany({ where: { orderId, status: "PENDING" }, data: { status: "CANCELLED" } });
+        await this.event(tx, orderId, "CANCELLED", "Order cancelled.", user.id);
+        return;
+      }
+      if (order.status === "FUNDED" || (order.service === "DELIVER" && order.status === "AWAITING_PICKUP")) {
+        // Paid but nobody has spent anything yet: the full amount goes to the customer's wallet.
+        await this.transition(tx, orderId, ["FUNDED", "AWAITING_PICKUP"], "CANCELLED", { cancelReason: reason, creditedMinor: order.totalMinor });
+        await this.ledger.post(tx, {
+          type: "CANCEL_CREDIT", orderId, memo: `Cancelled ${order.code}: full refund to wallet`, createdBy: user.id,
+          idemKey: `cancel:${orderId}`, currency: order.currency,
+          lines: [
+            { account: acct.held(order.currency), amountMinor: order.goodsMinor + order.bufferMinor },
+            { account: acct.fees(order.currency), amountMinor: order.feesMinor },
+            { account: acct.wallet(order.customerId, order.currency), amountMinor: -order.totalMinor },
+          ],
+        });
+        await this.event(tx, orderId, "CANCELLED", `Order cancelled. ${formatMoney(order.totalMinor, order.currency)} added to your Groceryy credit.`, user.id);
+        return;
+      }
+      throw new ConflictException("This order can't be cancelled any more. Contact support.");
+    });
+    return this.load(orderId);
+  }
+
+  // ------------------------------------------------------------------ admin
+
+  async confirmPayment(admin: AuthUser, paymentId: string, providerRef: string, ip?: string) {
+    const payment = await this.prisma.payment.findUnique({ where: { id: paymentId }, include: { order: true } });
+    if (!payment) throw new NotFoundException();
+    const o = payment.order;
+    await this.prisma.$transaction(async (tx) => {
+      const r = await tx.payment.updateMany({
+        where: { id: paymentId, status: "PENDING" },
+        data: { status: "CONFIRMED", providerRef, confirmedBy: admin.id, confirmedAt: new Date() },
+      });
+      if (r.count !== 1) throw new ConflictException("This payment was already handled.");
+      await tx.paymentEvent.create({ data: { paymentId, source: "ADMIN", payload: { action: "confirm", providerRef } } });
+
+      if (payment.purpose === "DEPOSIT") {
+        await this.ledger.post(tx, {
+          type: "PAYMENT", orderId: o.id, memo: `Deposit for ${o.code}`, createdBy: admin.id, idemKey: `payment:${paymentId}`, currency: o.currency,
+          lines: [
+            { account: acct.cash(o.currency), amountMinor: payment.amountMinor },
+            { account: acct.held(o.currency), amountMinor: -(o.goodsMinor + o.bufferMinor) },
+            { account: acct.fees(o.currency), amountMinor: -o.feesMinor },
+          ],
+        });
+        const next: OrderStatus = o.service === "DELIVER" ? "AWAITING_PICKUP" : "FUNDED";
+        await this.transition(tx, o.id, ["AWAITING_PAYMENT"], next);
+        await this.event(tx, o.id, "PAID", o.service === "DELIVER" ? "Payment confirmed. We're arranging a driver." : "Payment confirmed. We're assigning your personal shopper.", admin.id);
+      } else {
+        await this.ledger.post(tx, {
+          type: "PAYMENT", orderId: o.id, memo: `Top-up for ${o.code}`, createdBy: admin.id, idemKey: `payment:${paymentId}`, currency: o.currency,
+          lines: [
+            { account: acct.cash(o.currency), amountMinor: payment.amountMinor },
+            { account: acct.held(o.currency), amountMinor: -payment.amountMinor },
+          ],
+        });
+        await this.transition(tx, o.id, ["TOP_UP_REQUIRED"], "AWAITING_PICKUP");
+        await this.event(tx, o.id, "TOP_UP_PAID", "Top-up received. Your groceries are ready to be delivered.", admin.id);
+      }
+      await this.audit.log({ actorId: admin.id, action: "payment.confirm", entityType: "payment", entityId: paymentId, after: { providerRef, amountMinor: payment.amountMinor, order: o.code }, ip }, tx);
+    });
+    return this.load(o.id);
+  }
+
+  async rejectPayment(admin: AuthUser, paymentId: string, reason: string, ip?: string) {
+    const payment = await this.prisma.payment.findUnique({ where: { id: paymentId } });
+    if (!payment) throw new NotFoundException();
+    await this.prisma.$transaction(async (tx) => {
+      const r = await tx.payment.updateMany({ where: { id: paymentId, status: "PENDING" }, data: { status: "FAILED" } });
+      if (r.count !== 1) throw new ConflictException("This payment was already handled.");
+      await tx.paymentEvent.create({ data: { paymentId, source: "ADMIN", payload: { action: "reject", reason } } });
+      await this.event(tx, payment.orderId, "PAYMENT_FAILED", `We couldn't find that payment: ${reason}. Please check the reference and try again.`, admin.id);
+      await this.audit.log({ actorId: admin.id, action: "payment.reject", entityType: "payment", entityId: paymentId, after: { reason }, ip }, tx);
+    });
+    return this.load(payment.orderId);
+  }
+
+  /** Outstanding float a shopper is carrying (issued and not yet returned). */
+  async outstandingFloat(shopperId: string) {
+    const r = await this.prisma.order.aggregate({ where: { shopperId, floatMinor: { not: null }, floatReturnedAt: null }, _sum: { floatMinor: true } });
+    return r._sum.floatMinor ?? 0;
+  }
+
+  async assign(admin: AuthUser, orderId: string, input: z.output<typeof assignSchema>, ip?: string) {
+    const order = await this.load(orderId);
+    await this.prisma.$transaction(async (tx) => {
+      if (input.shopperId) {
+        if (order.service !== "ANYWHERE") throw new BadRequestException("Only Shop Anywhere orders need a shopper.");
+        if (order.status !== "FUNDED") throw new ConflictException("A shopper can be assigned once the order is paid and before shopping starts.");
+        const s = await this.staff(input.shopperId, "shopper");
+        if (!s.staffProfile?.canShop) throw new BadRequestException(`${s.name} isn't enabled for shopping.`);
+        if (!input.floatRef) throw new BadRequestException("Record how the shopping money was sent to the shopper (e.g. EcoCash reference).");
+        const floatMinor = order.goodsMinor + order.bufferMinor;
+        const outstanding = await this.outstandingFloat(s.id);
+        const cap = s.staffProfile.maxFloatMinor;
+        if (outstanding + floatMinor > cap) {
+          throw new BadRequestException(
+            `${s.name} would be holding ${formatMoney(outstanding + floatMinor, order.currency)} of company money; their limit is ${formatMoney(cap, order.currency)}. Raise the limit or choose someone else.`,
+          );
+        }
+        await this.transition(tx, orderId, ["FUNDED"], "SHOPPER_ASSIGNED", { shopperId: s.id, floatMinor, floatRef: input.floatRef });
+        await this.ledger.post(tx, {
+          type: "FLOAT_ISSUED", orderId, memo: `Float to ${s.name} for ${order.code} (ref ${input.floatRef})`, createdBy: admin.id,
+          idemKey: `float:${orderId}`, currency: order.currency,
+          lines: [
+            { account: acct.float(s.id, order.currency), amountMinor: floatMinor },
+            { account: acct.cash(order.currency), amountMinor: -floatMinor },
+          ],
+        });
+        await this.event(tx, orderId, "SHOPPER_ASSIGNED", `${s.name.split(" ")[0]} is your personal shopper.`, admin.id);
+      }
+      if (input.driverId !== undefined && input.driverId !== null) {
+        if (["AWAITING_PAYMENT", "OUT_FOR_DELIVERY", "DELIVERED", "CANCELLED"].includes(order.status)) {
+          throw new ConflictException("A driver can be assigned after payment and before pickup.");
+        }
+        const d = await this.staff(input.driverId, "driver");
+        if (!d.staffProfile?.canDrive) throw new BadRequestException(`${d.name} isn't enabled for deliveries.`);
+        await tx.order.update({ where: { id: orderId }, data: { driverId: d.id } });
+        await this.event(tx, orderId, "DRIVER_ASSIGNED", `${d.name.split(" ")[0]} will deliver your order.`, admin.id);
+      }
+      await this.audit.log({ actorId: admin.id, action: "order.assign", entityType: "order", entityId: orderId, after: { ...input, order: order.code }, ip }, tx);
+    });
+    return this.load(orderId);
+  }
+
+  private async staff(userId: string, role: "shopper" | "driver") {
+    const u = await this.prisma.user.findFirst({
+      where: { id: userId, status: "ACTIVE", roles: { some: { active: true, role: { code: role } } } },
+      include: { staffProfile: true },
+    });
+    if (!u) throw new BadRequestException(`That person isn't an active ${role}.`);
+    return u;
+  }
+
+  /** Shopper brings back unspent float (or is reimbursed if they spent more). Closes their float for this order. */
+  async floatReturned(admin: AuthUser, orderId: string, ref: string, ip?: string) {
+    const o = await this.load(orderId);
+    if (!o.shopperId || o.floatMinor === null) throw new BadRequestException("No float was issued for this order.");
+    if (o.actualGoodsMinor === null) throw new ConflictException("Wait for the shopper's receipt first.");
+    if (o.floatReturnedAt) throw new ConflictException("The float for this order is already closed.");
+    const returned = o.floatMinor - o.actualGoodsMinor; // negative = we owe the shopper
+    await this.prisma.$transaction(async (tx) => {
+      const r = await tx.order.updateMany({ where: { id: orderId, floatReturnedAt: null }, data: { floatReturnedAt: new Date() } });
+      if (r.count !== 1) throw new ConflictException("The float for this order is already closed.");
+      await this.ledger.post(tx, {
+        type: "FLOAT_RETURNED", orderId,
+        memo: returned >= 0 ? `Unspent float returned for ${o.code} (ref ${ref})` : `Shopper reimbursed for ${o.code} (ref ${ref})`,
+        createdBy: admin.id, idemKey: `float-return:${orderId}`, currency: o.currency,
+        lines: [
+          { account: acct.cash(o.currency), amountMinor: returned },
+          { account: acct.float(o.shopperId!, o.currency), amountMinor: -returned },
+        ],
+      });
+      await this.audit.log({ actorId: admin.id, action: "float.close", entityType: "order", entityId: orderId, after: { returnedMinor: returned, ref, order: o.code }, ip }, tx);
+    });
+    return this.load(orderId);
+  }
+
+  listAll(status?: string) {
+    return this.prisma.order.findMany({
+      where: status ? { status: status as OrderStatus } : undefined,
+      orderBy: { createdAt: "desc" },
+      take: 200,
+      include: {
+        customer: { select: { name: true, phone: true } },
+        shopper: { select: { name: true } },
+        driver: { select: { name: true } },
+        payments: { where: { status: "PENDING" }, select: { id: true } },
+      },
+    });
+  }
+
+  // ------------------------------------------------------------------ shopper & driver
+
+  jobsFor(userId: string) {
+    return this.prisma.order.findMany({
+      where: { OR: [{ shopperId: userId }, { driverId: userId }], status: { notIn: ["CANCELLED"] } },
+      orderBy: [{ updatedAt: "desc" }],
+      take: 50,
+      include: { items: { select: { status: true } }, customer: { select: { name: true } } },
+    });
+  }
+
+  private async asShopper(user: AuthUser, orderId: string) {
+    const o = await this.load(orderId);
+    if (o.shopperId !== user.id) throw new NotFoundException("Order not found");
+    return o;
+  }
+
+  private async asDriver(user: AuthUser, orderId: string) {
+    const o = await this.load(orderId);
+    if (o.driverId !== user.id) throw new NotFoundException("Order not found");
+    return o;
+  }
+
+  async startShopping(user: AuthUser, orderId: string) {
+    await this.asShopper(user, orderId);
+    await this.prisma.$transaction(async (tx) => {
+      await this.transition(tx, orderId, ["SHOPPER_ASSIGNED"], "SHOPPING");
+      await this.event(tx, orderId, "SHOPPING", "Your shopper is at the shop and has started shopping.", user.id);
+    });
+    return this.load(orderId);
+  }
+
+  async updateItem(user: AuthUser, orderId: string, itemId: string, input: z.output<typeof itemUpdateSchema>) {
+    const o = await this.asShopper(user, orderId);
+    if (o.status !== "SHOPPING") throw new ConflictException("Start shopping first.");
+    const item = o.items.find((i) => i.id === itemId);
+    if (!item) throw new NotFoundException("Item not found");
+    if (item.status === "SUB_APPROVED" || item.status === "SUB_REJECTED") throw new ConflictException("The customer already decided on this item.");
+
+    await this.prisma.$transaction(async (tx) => {
+      if (input.status === "FOUND") {
+        await tx.orderItem.update({ where: { id: itemId }, data: { status: "FOUND", actualPriceMinor: input.actualPriceMinor, subName: null, subPriceMinor: null, subNote: null } });
+      } else if (input.status === "UNAVAILABLE") {
+        await tx.orderItem.update({ where: { id: itemId }, data: { status: "UNAVAILABLE", actualPriceMinor: null } });
+        await this.event(tx, orderId, "ITEM_UNAVAILABLE", `${item.name} isn't available.`, user.id);
+      } else {
+        const pref = o.substitutionPref as SubstitutionPref;
+        if (pref === "NEVER") throw new BadRequestException("The customer asked for no replacements. Mark it as not available.");
+        const auto = autoAcceptSub(pref, item.estPriceMinor, input.subPriceMinor);
+        await tx.orderItem.update({
+          where: { id: itemId },
+          data: {
+            status: auto ? "SUB_APPROVED" : "SUB_PROPOSED",
+            subName: input.subName, subPriceMinor: input.subPriceMinor, subNote: input.subNote,
+            actualPriceMinor: auto ? input.subPriceMinor : null,
+            decidedAt: auto ? new Date() : null,
+          },
+        });
+        await this.event(
+          tx, orderId, auto ? "SUB_AUTO" : "SUB_PROPOSED",
+          auto
+            ? `${item.name} replaced with ${input.subName} (${formatMoney(input.subPriceMinor, o.currency)}), as you allowed.`
+            : `Your shopper suggests ${input.subName} (${formatMoney(input.subPriceMinor, o.currency)}) instead of ${item.name}. Please accept or decline.`,
+          user.id,
+        );
+      }
+    });
+    return this.load(orderId);
+  }
+
+  async submitReceipt(user: AuthUser, orderId: string, input: z.output<typeof receiptSchema>) {
+    const o = await this.asShopper(user, orderId);
+    if (o.status !== "SHOPPING") throw new ConflictException("Start shopping first.");
+    const open = o.items.filter((i) => i.status === "PENDING" || i.status === "SUB_PROPOSED");
+    if (open.length) throw new ConflictException(`Still waiting on: ${open.map((i) => i.name).join(", ")}.`);
+
+    const itemsMinor = o.items.reduce((s, i) => s + (["FOUND", "SUB_APPROVED"].includes(i.status) ? (i.actualPriceMinor ?? 0) : 0), 0);
+    const flagged = receiptLooksWrong(input.actualGoodsMinor, itemsMinor);
+    const { topUpMinor } = reconcile(o.goodsMinor + o.bufferMinor, input.actualGoodsMinor);
+
+    await this.prisma.$transaction(async (tx) => {
+      await this.transition(tx, orderId, ["SHOPPING"], topUpMinor > 0 ? "TOP_UP_REQUIRED" : "AWAITING_PICKUP", {
+        actualGoodsMinor: input.actualGoodsMinor, receiptRef: input.receiptRef, receiptFlagged: flagged, topUpMinor: topUpMinor || null,
+      });
+      await this.ledger.post(tx, {
+        type: "RECEIPT", orderId, memo: `Groceries bought for ${o.code}: receipt ${input.receiptRef}`, createdBy: user.id,
+        idemKey: `receipt:${orderId}`, currency: o.currency,
+        lines: [
+          { account: acct.held(o.currency), amountMinor: input.actualGoodsMinor },
+          { account: acct.float(user.id, o.currency), amountMinor: -input.actualGoodsMinor },
+        ],
+      });
+      await this.event(
+        tx, orderId, "RECEIPT",
+        topUpMinor > 0
+          ? `Shopping done: groceries cost ${formatMoney(input.actualGoodsMinor, o.currency)}, ${formatMoney(topUpMinor, o.currency)} more than you deposited. Please pay the top-up so we can deliver.`
+          : `Shopping done: groceries cost ${formatMoney(input.actualGoodsMinor, o.currency)}. Waiting for the driver.`,
+        user.id,
+      );
+    });
+    return this.load(orderId);
+  }
+
+  async pickUp(user: AuthUser, orderId: string) {
+    await this.asDriver(user, orderId);
+    await this.prisma.$transaction(async (tx) => {
+      await this.transition(tx, orderId, ["AWAITING_PICKUP"], "OUT_FOR_DELIVERY");
+      await this.event(tx, orderId, "PICKED_UP", "Your order has been collected and is on the way.", user.id);
+    });
+    return this.load(orderId);
+  }
+
+  async deliver(user: AuthUser, orderId: string, receivedBy: string) {
+    const o = await this.asDriver(user, orderId);
+    const change = o.service === "ANYWHERE" && o.actualGoodsMinor !== null ? reconcile(o.goodsMinor + o.bufferMinor, o.actualGoodsMinor).changeMinor : 0;
+    await this.prisma.$transaction(async (tx) => {
+      await this.transition(tx, orderId, ["OUT_FOR_DELIVERY"], "DELIVERED", { deliveredTo: receivedBy, deliveredAt: new Date(), creditedMinor: change || null });
+      if (change > 0) {
+        await this.ledger.post(tx, {
+          type: "SETTLE", orderId, memo: `Change from ${o.code}`, createdBy: user.id, idemKey: `settle:${orderId}`, currency: o.currency,
+          lines: [
+            { account: acct.held(o.currency), amountMinor: change },
+            { account: acct.wallet(o.customerId, o.currency), amountMinor: -change },
+          ],
+        });
+      }
+      await this.event(
+        tx, orderId, "DELIVERED",
+        `Delivered to ${receivedBy}.` + (change > 0 ? ` ${formatMoney(change, o.currency)} you didn't spend is now Groceryy credit for your next order.` : ""),
+        user.id,
+      );
+    });
+    return this.load(orderId);
+  }
+}
+
+export type { CreateOrderInput };

@@ -8,6 +8,9 @@ import { PricingService } from "./pricing/pricing.service";
 import { AddressesController } from "./addresses/addresses.controller";
 import { AdminController, SupportController } from "./admin/admin.controller";
 import { HealthController } from "./health.controller";
+import { LedgerService } from "./ledger/ledger.service";
+import { OrdersService } from "./orders/orders.service";
+import { AdminOrdersController, CustomerOrdersController, WalletController, WorkController } from "./orders/orders.controller";
 
 @Module({
   imports: [PrismaModule, AuditModule, AuthModule],
@@ -19,7 +22,11 @@ import { HealthController } from "./health.controller";
     AddressesController,
     AdminController,
     SupportController,
+    CustomerOrdersController,
+    WalletController,
+    WorkController,
+    AdminOrdersController,
   ],
-  providers: [PricingService],
+  providers: [PricingService, LedgerService, OrdersService],
 })
 export class AppModule {}
