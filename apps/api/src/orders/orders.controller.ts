@@ -1,6 +1,6 @@
 import { Body, Controller, Get, HttpCode, Param, ParseUUIDPipe, Post, Query, Req } from "@nestjs/common";
 import { z } from "zod";
-import { assignSchema, createOrderSchema, formatMoney, itemUpdateSchema, receiptSchema, submitPaymentSchema } from "@groceryy/shared";
+import { assignSchema, createOrderSchema, formatMoney, itemUpdateSchema, rateOrderSchema, receiptSchema, submitPaymentSchema } from "@groceryy/shared";
 import { Roles } from "../auth/decorators";
 import { clientIp, CurrentUser, type AppRequest, type AuthUser } from "../common/request";
 import { parse } from "../common/zod";
@@ -12,6 +12,18 @@ const reasonSchema = z.object({ reason: z.string().trim().min(1, "Give a short r
 const refSchema = z.object({ ref: z.string().trim().min(1, "Enter the reference").max(80) });
 const decisionSchema = z.object({ approve: z.boolean() });
 const deliverSchema = z.object({ receivedBy: z.string().trim().min(1, "Who received the order?").max(80) });
+
+/**
+ * Suggest who to assign: available beats offline, fewer jobs in hand beats more, local beats far, and
+ * better-rated beats worse. A suggestion only; the admin still chooses.
+ */
+function staffScore(s: { availability: string; activeJobs: number; homeZone: { id: string } | null; ratingAvg: number | null; ratingCount: number }, zoneId?: string) {
+  const availability = s.availability === "ONLINE" ? 30 : s.availability === "BUSY" ? 10 : 0;
+  const workload = Math.max(0, 20 - s.activeJobs * 7);
+  const local = zoneId && s.homeZone?.id === zoneId ? 15 : 0;
+  const rating = s.ratingCount >= 3 && s.ratingAvg ? (s.ratingAvg - 3) * 5 : 0;
+  return availability + workload + local + rating;
+}
 
 /** Shape an order for whoever is looking at it. Customers don't see staff phone numbers or internal float details. */
 function view(o: FullOrder, audience: "customer" | "staff", instructions?: unknown) {
@@ -71,6 +83,12 @@ export class CustomerOrdersController {
     return view(o, "customer", await this.instructions(o));
   }
 
+  @Post(":id/ratings")
+  async rate(@Param("id", ParseUUIDPipe) id: string, @Body() body: unknown, @CurrentUser() me: AuthUser) {
+    const o = await this.orders.rate(me, id, parse(rateOrderSchema, body));
+    return view(o, "customer", null);
+  }
+
   @Post(":id/pay-with-credit")
   @HttpCode(200)
   async payWithCredit(@Param("id", ParseUUIDPipe) id: string, @CurrentUser() me: AuthUser) {
@@ -116,11 +134,29 @@ export class WalletController {
 @Controller("work")
 @Roles("shopper", "driver")
 export class WorkController {
-  constructor(private readonly orders: OrdersService) {}
+  constructor(
+    private readonly orders: OrdersService,
+    private readonly prisma: PrismaService,
+  ) {}
 
   @Get("jobs")
   jobs(@CurrentUser() me: AuthUser) {
     return this.orders.jobsFor(me.id);
+  }
+
+  /** Shoppers and drivers say whether they can take work right now (used to suggest who to assign). */
+  @Get("status")
+  async status(@CurrentUser() me: AuthUser) {
+    const p = await this.prisma.staffProfile.findUnique({ where: { userId: me.id }, select: { availability: true, ratingAvg: true, ratingCount: true } });
+    return { availability: p?.availability ?? "OFFLINE", ratingAvg: p?.ratingAvg ? Number(p.ratingAvg) : null, ratingCount: p?.ratingCount ?? 0 };
+  }
+
+  @Post("status")
+  @HttpCode(200)
+  async setStatus(@Body() body: unknown, @CurrentUser() me: AuthUser) {
+    const { availability } = parse(z.object({ availability: z.enum(["OFFLINE", "ONLINE", "BUSY"]) }), body);
+    await this.prisma.staffProfile.updateMany({ where: { userId: me.id }, data: { availability, lastSeenAt: new Date() } });
+    return this.status(me);
   }
 
   @Get("jobs/:id")
@@ -221,22 +257,29 @@ export class AdminOrdersController {
   /** Shoppers and drivers who can be assigned, with how much company money each is holding. */
   @Get("staff")
   @Roles("admin")
-  async staff(@Query("role") role: string) {
+  async staff(@Query("role") role: string, @Query("zoneId") zone?: string) {
     if (role !== "shopper" && role !== "driver") return [];
     const users = await this.prisma.user.findMany({
       where: { status: "ACTIVE", roles: { some: { active: true, role: { code: role } } } },
-      select: { id: true, name: true, phone: true, staffProfile: true },
+      select: { id: true, name: true, phone: true, staffProfile: { include: { homeZone: { select: { id: true, name: true } } } } },
       orderBy: { name: "asc" },
     });
-    return Promise.all(
+    const active = ["SHOPPER_ASSIGNED", "SHOPPING", "TOP_UP_REQUIRED", "AWAITING_PICKUP", "OUT_FOR_DELIVERY"] as const;
+    const rows = await Promise.all(
       users.map(async (u) => ({
         id: u.id, name: u.name, phone: u.phone,
         canShop: u.staffProfile?.canShop ?? false,
         canDrive: u.staffProfile?.canDrive ?? false,
         maxFloatMinor: u.staffProfile?.maxFloatMinor ?? 0,
         outstandingFloatMinor: role === "shopper" ? await this.orders.outstandingFloat(u.id) : 0,
+        availability: u.staffProfile?.availability ?? "OFFLINE",
+        homeZone: u.staffProfile?.homeZone ?? null,
+        ratingAvg: u.staffProfile?.ratingAvg ? Number(u.staffProfile.ratingAvg) : null,
+        ratingCount: u.staffProfile?.ratingCount ?? 0,
+        activeJobs: await this.prisma.order.count({ where: { [role === "shopper" ? "shopperId" : "driverId"]: u.id, status: { in: [...active] } } }),
       })),
     );
+    return rows.sort((a, b) => staffScore(b, zone) - staffScore(a, zone));
   }
 
   /** Money dashboard: every figure is derived from the ledger. */

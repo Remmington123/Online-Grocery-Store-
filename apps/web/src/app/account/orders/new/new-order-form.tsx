@@ -10,11 +10,19 @@ import type { Address } from "../../address-book";
 type Line = { name: string; quantity: string; note: string };
 const blank = (): Line => ({ name: "", quantity: "1", note: "" });
 
-export function NewOrderForm({ service, addresses }: { service: "ANYWHERE" | "DELIVER"; addresses: Address[] }) {
+/** Values from a previous order, for "Order again". */
+export type Prefill = {
+  storeName?: string; storeArea?: string; budgetMinor?: number; items?: { name: string; quantity: string; note: string | null }[];
+  pickupName?: string; pickupAddress?: string; pickupContact?: string | null; packageDesc?: string | null; notes?: string | null;
+};
+
+export function NewOrderForm({ service, addresses, prefill }: { service: "ANYWHERE" | "DELIVER"; addresses: Address[]; prefill?: Prefill }) {
   const router = useRouter();
   const [addressId, setAddressId] = useState(addresses[0].id);
-  const [items, setItems] = useState<Line[]>([blank(), blank(), blank()]);
-  const [budget, setBudget] = useState("40.00");
+  const [items, setItems] = useState<Line[]>(
+    prefill?.items?.length ? [...prefill.items.map((i) => ({ name: i.name, quantity: i.quantity, note: i.note ?? "" })), blank()] : [blank(), blank(), blank()],
+  );
+  const [budget, setBudget] = useState(prefill?.budgetMinor ? (prefill.budgetMinor / 100).toFixed(2) : "40.00");
   const [priority, setPriority] = useState(false);
   const [quote, setQuote] = useState<Quote | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -67,11 +75,11 @@ export function NewOrderForm({ service, addresses }: { service: "ANYWHERE" | "DE
               <h2 className="font-bold sm:col-span-2">1. Which shop?</h2>
               <div>
                 <label className="label" htmlFor="storeName">Shop name</label>
-                <input id="storeName" name="storeName" className="field" placeholder="e.g. Bon Marché, Mbare Musika" required />
+                <input id="storeName" name="storeName" defaultValue={prefill?.storeName ?? undefined} className="field" placeholder="e.g. Bon Marché, Mbare Musika" required />
               </div>
               <div>
                 <label className="label" htmlFor="storeArea">Area or branch</label>
-                <input id="storeArea" name="storeArea" className="field" placeholder="e.g. Borrowdale Village" required />
+                <input id="storeArea" name="storeArea" defaultValue={prefill?.storeArea ?? undefined} className="field" placeholder="e.g. Borrowdale Village" required />
               </div>
               <p className="text-xs text-stone-500 sm:col-span-2">
                 Shop there often? <Link className="text-emerald-800 underline" href="/account/suggest-store" target="_blank">Suggest it for the platform</Link>. This order goes ahead either way.
@@ -109,19 +117,19 @@ export function NewOrderForm({ service, addresses }: { service: "ANYWHERE" | "DE
             <h2 className="font-bold sm:col-span-2">Collect from</h2>
             <div>
               <label className="label" htmlFor="pickupName">Place or person</label>
-              <input id="pickupName" name="pickupName" className="field" placeholder="e.g. OK Mart, or Gogo's house" required />
+              <input id="pickupName" name="pickupName" defaultValue={prefill?.pickupName ?? undefined} className="field" placeholder="e.g. OK Mart, or Gogo's house" required />
             </div>
             <div>
               <label className="label" htmlFor="pickupContact">Their phone (optional)</label>
-              <input id="pickupContact" name="pickupContact" className="field" type="tel" />
+              <input id="pickupContact" name="pickupContact" defaultValue={prefill?.pickupContact ?? undefined} className="field" type="tel" />
             </div>
             <div className="sm:col-span-2">
               <label className="label" htmlFor="pickupAddress">Pickup address</label>
-              <input id="pickupAddress" name="pickupAddress" className="field" placeholder="Street and suburb" required />
+              <input id="pickupAddress" name="pickupAddress" defaultValue={prefill?.pickupAddress ?? undefined} className="field" placeholder="Street and suburb" required />
             </div>
             <div className="sm:col-span-2">
               <label className="label" htmlFor="packageDesc">What are we collecting?</label>
-              <textarea id="packageDesc" name="packageDesc" className="field" rows={2} placeholder="e.g. 4 grocery bags, already paid, under the name Moyo" required />
+              <textarea id="packageDesc" name="packageDesc" defaultValue={prefill?.packageDesc ?? undefined} className="field" rows={2} placeholder="e.g. 4 grocery bags, already paid, under the name Moyo" required />
             </div>
           </section>
         )}
@@ -138,7 +146,7 @@ export function NewOrderForm({ service, addresses }: { service: "ANYWHERE" | "DE
           </label>
           <div className="sm:col-span-2">
             <label className="label" htmlFor="notes">Anything else? (optional)</label>
-            <input id="notes" name="notes" className="field" placeholder="e.g. Gate code 1234, call on arrival" />
+            <input id="notes" name="notes" defaultValue={prefill?.notes ?? undefined} className="field" placeholder="e.g. Gate code 1234, call on arrival" />
           </div>
         </section>
       </div>

@@ -3,14 +3,25 @@ import Link from "next/link";
 import { PortalShell } from "@/components/portal-shell";
 import { apiGet, requireRole } from "@/lib/api-server";
 import type { Address } from "../../address-book";
-import { NewOrderForm } from "./new-order-form";
+import type { Order } from "@/lib/orders";
+import { NewOrderForm, type Prefill } from "./new-order-form";
 
 export const metadata: Metadata = { title: "New order" };
 
 export default async function NewOrderPage({ searchParams }: PageProps<"/account/orders/new">) {
   const me = await requireRole(["customer"], "/account/orders/new");
-  const service = (await searchParams).service === "DELIVER" ? "DELIVER" : "ANYWHERE";
-  const addresses = await apiGet<Address[]>("/me/addresses");
+  const sp = await searchParams;
+  const service = sp.service === "DELIVER" ? "DELIVER" : "ANYWHERE";
+  const from = typeof sp.from === "string" ? sp.from : undefined;
+  const [addresses, previous] = await Promise.all([apiGet<Address[]>("/me/addresses"), from ? apiGet<Order>(`/orders/${from}`) : null]);
+  const p = previous?.ok && previous.data.service === service ? previous.data : null;
+  const prefill: Prefill | undefined = p
+    ? {
+        storeName: p.pickupName, storeArea: p.pickupAddress, budgetMinor: p.goodsMinor, notes: p.notes,
+        items: p.items.map((i) => ({ name: i.name, quantity: i.quantity, note: i.note })),
+        pickupName: p.pickupName, pickupAddress: p.pickupAddress, pickupContact: p.pickupContact, packageDesc: p.packageDesc,
+      }
+    : undefined;
   const usable = (addresses.ok ? addresses.data : []).filter((a) => a.zone);
   return (
     <PortalShell me={me} active="/account">
@@ -27,7 +38,7 @@ export default async function NewOrderPage({ searchParams }: PageProps<"/account
           <Link href="/account" className="btn-primary mt-3">Add an address</Link>
         </div>
       ) : (
-        <NewOrderForm service={service} addresses={usable} />
+        <NewOrderForm service={service} addresses={usable} prefill={prefill} />
       )}
     </PortalShell>
   );

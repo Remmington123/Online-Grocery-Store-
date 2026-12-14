@@ -4,6 +4,7 @@ import { PortalShell } from "@/components/portal-shell";
 import { AutoRefresh, StatusPill } from "@/components/order-bits";
 import { apiGet, requireRole } from "@/lib/api-server";
 import { SERVICE_LABELS, when, type Order } from "@/lib/orders";
+import { Availability } from "./availability";
 
 export const metadata: Metadata = { title: "My jobs" };
 
@@ -17,7 +18,11 @@ type Job = Pick<Order, "id" | "code" | "service" | "status" | "pickupName" | "pi
 
 export default async function WorkPage() {
   const me = await requireRole(["shopper", "driver"], "/work");
-  const r = await apiGet<Job[]>("/work/jobs");
+  const [r, status] = await Promise.all([
+    apiGet<Job[]>("/work/jobs"),
+    apiGet<{ availability: string; ratingAvg: number | null; ratingCount: number }>("/work/status"),
+  ]);
+  const st = status.ok ? status.data : null;
   const jobs = r.ok ? r.data : [];
   const open = jobs.filter((j) => j.status !== "DELIVERED");
   const done = jobs.filter((j) => j.status === "DELIVERED");
@@ -26,6 +31,12 @@ export default async function WorkPage() {
       <AutoRefresh seconds={15} />
       <h1 className="text-2xl font-bold">My jobs</h1>
       <p className="mt-1 text-sm text-stone-600">Jobs are assigned by the Groceryy team. This list updates by itself.</p>
+      {st && (
+        <div className="card mt-4 flex flex-wrap items-center gap-4">
+          <Availability current={st.availability} />
+          {st.ratingCount > 0 && <span className="ml-auto text-sm text-stone-600">Your rating: <span className="text-amber-500">★</span> {st.ratingAvg?.toFixed(1)} from {st.ratingCount} customer{st.ratingCount === 1 ? "" : "s"}</span>}
+        </div>
+      )}
       <ul className="mt-5 space-y-3">
         {open.map((j) => <JobCard key={j.id} j={j} meId={me.id} />)}
         {open.length === 0 && <li className="card text-sm text-stone-500">No active jobs right now.</li>}

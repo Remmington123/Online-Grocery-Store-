@@ -15,6 +15,7 @@ import { SupportService } from "./support/support.service";
 import { ApprovalsController, CustomerSupportController, DeskController } from "./support/support.controller";
 import { StoresService } from "./stores/stores.service";
 import { AdminStoresController, MerchantController, PublicStoresController, StoreRequestsController } from "./stores/stores.controller";
+import { ReportsController } from "./reports/reports.controller";
 import { LedgerService } from "./ledger/ledger.service";
 import { OrdersService } from "./orders/orders.service";
 import { AdminOrdersController, CustomerOrdersController, WalletController, WorkController } from "./orders/orders.controller";
@@ -43,6 +44,7 @@ import { AdminOrdersController, CustomerOrdersController, WalletController, Work
     StoreRequestsController,
     MerchantController,
     AdminStoresController,
+    ReportsController,
   ],
   providers: [PricingService, LedgerService, OrdersService, PhotoStorage, NotificationsService, SupportService, StoresService],
 })

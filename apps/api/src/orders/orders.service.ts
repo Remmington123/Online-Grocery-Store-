@@ -12,7 +12,7 @@ import {
   type SubstitutionPref,
 } from "@groceryy/shared";
 import type { z } from "zod";
-import type { createOrderSchema, itemUpdateSchema, receiptSchema, submitPaymentSchema, assignSchema } from "@groceryy/shared";
+import type { createOrderSchema, itemUpdateSchema, rateOrderSchema, receiptSchema, submitPaymentSchema, assignSchema } from "@groceryy/shared";
 import { PrismaService } from "../prisma/prisma.service";
 import { PricingService } from "../pricing/pricing.service";
 import { AuditService } from "../audit/audit.service";
@@ -37,6 +37,7 @@ export const orderInclude = {
   shopper: { select: { id: true, name: true, phone: true } },
   driver: { select: { id: true, name: true, phone: true } },
   store: { select: { id: true, name: true, slug: true, phone: true, commissionBp: true } },
+  ratings: { select: { target: true, stars: true, comment: true } },
 } satisfies Prisma.OrderInclude;
 
 export type FullOrder = Prisma.OrderGetPayload<{ include: typeof orderInclude }>;
@@ -349,6 +350,28 @@ export class OrdersService {
         return;
       }
       throw new ConflictException("This order can't be cancelled any more. Contact support.");
+    });
+    return this.load(orderId);
+  }
+
+  /** After delivery the customer rates whoever served them, once each. Staff averages are kept on their profile. */
+  async rate(user: AuthUser, orderId: string, input: z.output<typeof rateOrderSchema>) {
+    const o = await this.loadFor(user, orderId);
+    if (o.customerId !== user.id) throw new ForbiddenException();
+    if (o.status !== "DELIVERED") throw new ConflictException("You can rate an order once it's delivered.");
+    if (o.deliveredAt && Date.now() - o.deliveredAt.getTime() > 14 * 86_400_000) throw new ConflictException("Ratings close 14 days after delivery.");
+    const targetId = { STORE: o.storeId, SHOPPER: o.shopperId, DRIVER: o.driverId };
+    for (const r of input.ratings) if (!targetId[r.target]) throw new BadRequestException(`This order had no ${r.target.toLowerCase()} to rate.`);
+    await this.prisma.$transaction(async (tx) => {
+      for (const r of input.ratings) {
+        const exists = await tx.rating.findUnique({ where: { orderId_target: { orderId, target: r.target } } });
+        if (exists) throw new ConflictException("You've already rated this order.");
+        await tx.rating.create({ data: { orderId, customerId: user.id, target: r.target, targetId: targetId[r.target]!, stars: r.stars, comment: r.comment } });
+        if (r.target !== "STORE") {
+          const agg = await tx.rating.aggregate({ where: { target: r.target, targetId: targetId[r.target]! }, _avg: { stars: true }, _count: true });
+          await tx.staffProfile.updateMany({ where: { userId: targetId[r.target]! }, data: { ratingAvg: agg._avg.stars ?? null, ratingCount: agg._count } });
+        }
+      }
     });
     return this.load(orderId);
   }

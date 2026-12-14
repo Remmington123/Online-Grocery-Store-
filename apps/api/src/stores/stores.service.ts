@@ -28,7 +28,12 @@ export class StoresService {
       orderBy: { name: "asc" },
       select: { ...publicStore, _count: { select: { products: { where: { active: true } } } } },
     });
-    return stores.map(({ _count, ...s }) => ({ ...s, productCount: _count.products }));
+    const ratings = await this.prisma.rating.groupBy({ by: ["targetId"], where: { target: "STORE", targetId: { in: stores.map((s) => s.id) } }, _avg: { stars: true }, _count: true });
+    const byStore = new Map(ratings.map((r) => [r.targetId, r]));
+    return stores.map(({ _count, ...s }) => {
+      const r = byStore.get(s.id);
+      return { ...s, productCount: _count.products, ratingAvg: r?._avg.stars ?? null, ratingCount: r?._count ?? 0 };
+    });
   }
 
   async catalogue(slug: string, q?: string, category?: string) {

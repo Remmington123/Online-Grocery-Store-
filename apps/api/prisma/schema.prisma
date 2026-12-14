@@ -362,6 +362,7 @@ model Order {
   payments Payment[]
   photos   Photo[]
   tickets  Ticket[]
+  ratings  Rating[]
   store    Store?       @relation(fields: [storeId], references: [id])
 
   @@index([customerId, createdAt])
@@ -809,4 +810,31 @@ model MerchantPayout {
 
   @@index([storeId])
   @@map("merchant_payouts")
+}
+
+// ================================================================ ratings
+
+enum RatingTarget {
+  STORE
+  SHOPPER
+  DRIVER
+}
+
+/// The customer's rating of each party on a delivered order (once per party).
+model Rating {
+  id         String       @id @default(uuid()) @db.Uuid
+  orderId    String       @map("order_id") @db.Uuid
+  customerId String       @map("customer_id") @db.Uuid
+  target     RatingTarget
+  /// Store id, or the shopper's / driver's user id.
+  targetId   String       @map("target_id") @db.Uuid
+  stars      Int
+  comment    String?
+  createdAt  DateTime     @default(now()) @map("created_at")
+
+  order Order @relation(fields: [orderId], references: [id], onDelete: Cascade)
+
+  @@unique([orderId, target])
+  @@index([target, targetId])
+  @@map("ratings")
 }

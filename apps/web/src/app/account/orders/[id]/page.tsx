@@ -7,6 +7,7 @@ import { AutoRefresh, ItemPill, MoneyLines, StatusPill, Timeline, ActionButton }
 import { apiGet, requireRole } from "@/lib/api-server";
 import { SERVICE_LABELS, type Order } from "@/lib/orders";
 import { PayForm } from "./pay-form";
+import { OrderAgainOnline, RateOrder } from "./after-delivery";
 import { PhotoStrip } from "@/components/photos";
 
 export const metadata: Metadata = { title: "Order" };
@@ -129,6 +130,28 @@ export default async function OrderPage({ params }: PageProps<"/account/orders/[
             </section>
           )}
 
+          {o.status === "DELIVERED" && (() => {
+            const rated = new Set((o.ratings ?? []).map((r) => r.target));
+            const targets = [
+              o.storeId && o.store ? { target: "STORE" as const, label: o.store.name } : null,
+              o.shopperId && o.shopper ? { target: "SHOPPER" as const, label: `${o.shopper.name} (shopper)` } : null,
+              o.driverId && o.driver ? { target: "DRIVER" as const, label: `${o.driver.name} (driver)` } : null,
+            ].filter((t): t is NonNullable<typeof t> => !!t && !rated.has(t.target));
+            if (rated.size > 0)
+              return (
+                <section className="card text-sm">
+                  <h2 className="font-bold">Your rating</h2>
+                  {(o.ratings ?? []).map((r) => <p key={r.target} className="mt-1"><span className="text-amber-500">{"★".repeat(r.stars)}</span><span className="text-stone-300">{"★".repeat(5 - r.stars)}</span> {r.target.toLowerCase()}{r.comment ? ` · “${r.comment}”` : ""}</p>)}
+                </section>
+              );
+            return targets.length > 0 ? (
+              <section className="card">
+                <h2 className="mb-3 text-lg font-bold">How did we do?</h2>
+                <RateOrder orderId={o.id} targets={targets} />
+              </section>
+            ) : null;
+          })()}
+
           {o.photos.some((p) => !p.itemId) && (
             <section className="card"><PhotoStrip photos={o.photos.filter((p) => !p.itemId)} title="Receipts & delivery photos" /></section>
           )}
@@ -151,6 +174,15 @@ export default async function OrderPage({ params }: PageProps<"/account/orders/[
             <h2 className="mb-2 text-lg font-bold">Money</h2>
             <MoneyLines order={o} />
           </section>
+          {(o.status === "DELIVERED" || o.status === "CANCELLED") &&
+            (o.service === "ONLINE" && o.store && o.storeId ? (
+              <OrderAgainOnline
+                store={{ id: o.storeId, slug: o.store.slug, name: o.store.name }}
+                items={o.items.filter((i) => i.productId && i.qty).map((i) => ({ productId: i.productId!, qty: i.qty! }))}
+              />
+            ) : o.service !== "ONLINE" ? (
+              <Link href={`/account/orders/new?service=${o.service}&from=${o.id}`} className="btn-primary w-full text-center">Order again</Link>
+            ) : null)}
           <Link href={`/account/support?order=${o.id}`} className="btn-ghost w-full text-center">Get help with this order</Link>
           {canCancel && (
             <ActionButton

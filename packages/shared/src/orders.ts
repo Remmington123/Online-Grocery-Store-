@@ -163,3 +163,13 @@ export function autoAcceptSub(pref: SubstitutionPref, estMinor: number | null, s
   if (estMinor === null || estMinor === 0) return true;
   return subMinor * 10_000 <= estMinor * (10_000 + maxIncreaseBp);
 }
+
+export const RATING_TARGETS = ["STORE", "SHOPPER", "DRIVER"] as const;
+export type RatingTarget = (typeof RATING_TARGETS)[number];
+
+export const rateOrderSchema = z.object({
+  ratings: z
+    .array(z.object({ target: z.enum(RATING_TARGETS), stars: z.number().int().min(1).max(5), comment: optText(300) }))
+    .min(1)
+    .max(3),
+});

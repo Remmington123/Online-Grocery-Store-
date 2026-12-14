@@ -15,13 +15,12 @@ export const metadata: Metadata = { title: "Order" };
 export default async function AdminOrderPage({ params }: PageProps<"/admin/orders/[id]">) {
   const { id } = await params;
   const me = await requireRole(["admin"], `/admin/orders/${id}`);
-  const [r, shoppers, drivers] = await Promise.all([
-    apiGet<Order>(`/admin/orders/${id}`),
-    apiGet<StaffOption[]>("/admin/staff?role=shopper"),
-    apiGet<StaffOption[]>("/admin/staff?role=driver"),
-  ]);
+  const r = await apiGet<Order & { zoneId: string | null }>(`/admin/orders/${id}`);
   if (!r.ok) notFound();
   const o = r.data;
+  // Staff come back best suggestion first (online, fewest jobs, local to this order's zone, well rated).
+  const zone = o.zoneId ? `&zoneId=${o.zoneId}` : "";
+  const [shoppers, drivers] = await Promise.all([apiGet<StaffOption[]>(`/admin/staff?role=shopper${zone}`), apiGet<StaffOption[]>(`/admin/staff?role=driver${zone}`)]);
   const m = (n: number) => formatMoney(n, o.currency);
   const driverAssignable = !["AWAITING_PAYMENT", "OUT_FOR_DELIVERY", "DELIVERED", "CANCELLED"].includes(o.status);
 

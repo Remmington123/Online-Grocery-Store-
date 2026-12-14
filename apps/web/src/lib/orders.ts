@@ -33,6 +33,10 @@ export type Order = {
   service: "ONLINE" | "ANYWHERE" | "DELIVER";
   status: OrderStatus;
   store?: { name: string; slug: string; phone: string | null } | null;
+  storeId?: string | null;
+  shopperId?: string | null;
+  driverId?: string | null;
+  ratings?: { target: "STORE" | "SHOPPER" | "DRIVER"; stars: number; comment: string | null }[];
   currency: Currency;
   dropoff: { label: string; recipientName: string; recipientPhone: string; line1: string; suburb: string; city: string; landmark: string | null; zoneName: string };
   pickupName: string;

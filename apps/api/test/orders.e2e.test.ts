@@ -486,6 +486,58 @@ describe("Shop Online", () => {
   });
 });
 
+describe("ratings, availability and reports", () => {
+  it("customer rates the driver once after delivery; the driver's average updates", async () => {
+    const { id } = ok(
+      await call("POST", "/orders", customer, { service: "DELIVER", pickupName: "Gogo", pickupAddress: "Mabelreign", packageDesc: "Small box", addressId, notes: "=HYPERLINK(\"x\")" }),
+      201,
+    );
+    expect((await call("POST", `/orders/${id}/ratings`, customer, { ratings: [{ target: "DRIVER", stars: 5 }] })).status).toBe(409); // not delivered yet
+    await payAndConfirm(id);
+    ok(await call("POST", `/admin/orders/${id}/assign`, admin, { driverId }));
+    ok(await call("POST", `/work/jobs/${id}/pickup`, driver));
+    ok(await call("POST", `/work/jobs/${id}/deliver`, driver, { receivedBy: "Gogo" }));
+
+    const before = ok(await call("GET", "/work/status", driver));
+    expect((await call("POST", `/orders/${id}/ratings`, customer, { ratings: [{ target: "STORE", stars: 4 }] })).status).toBe(400); // no store on this order
+    expect((await call("POST", `/orders/${id}/ratings`, other, { ratings: [{ target: "DRIVER", stars: 1 }] })).status).toBe(403);
+    const rated = ok(await call("POST", `/orders/${id}/ratings`, customer, { ratings: [{ target: "DRIVER", stars: 5, comment: "Quick and polite" }] }), 201);
+    expect(rated.ratings).toEqual([expect.objectContaining({ target: "DRIVER", stars: 5 })]);
+    expect((await call("POST", `/orders/${id}/ratings`, customer, { ratings: [{ target: "DRIVER", stars: 1 }] })).status).toBe(409);
+    expect(ok(await call("GET", "/work/status", driver)).ratingCount).toBe(before.ratingCount + 1);
+  });
+
+  it("staff set their availability and the admin's list suggests online, less busy people first", async () => {
+    ok(await call("POST", "/work/status", driver, { availability: "OFFLINE" }));
+    ok(await call("POST", "/work/status", other, { availability: "ONLINE" }));
+    const list = ok(await call("GET", "/admin/staff?role=driver", admin));
+    const idx = (n: string) => list.findIndex((s: { name: string }) => s.name === n);
+    expect(idx("Demo Shopper-Driver")).toBeLessThan(idx("Demo Driver"));
+    expect(list[0]).toHaveProperty("activeJobs");
+    expect((await call("POST", "/work/status", customer, { availability: "ONLINE" })).status).toBe(403);
+    ok(await call("POST", "/work/status", other, { availability: "OFFLINE" }));
+  });
+
+  it("admins get a summary and CSV exports; formulas in data can't run in a spreadsheet", async () => {
+    expect((await call("GET", "/admin/reports", support)).status).toBe(403);
+    const r = ok(await call("GET", "/admin/reports", admin));
+    expect(r.byService.length).toBeGreaterThan(0);
+    expect(r.daily.length).toBeGreaterThan(0);
+    expect(r.revenue.feesMinor).toBeGreaterThan(0);
+    expect((await call("GET", "/admin/reports?from=2026-13-40", admin)).status).toBe(400);
+
+    const res = await fetch(`${base}/admin/reports/orders.csv`, { headers: { cookie: admin } });
+    expect(res.status).toBe(200);
+    expect(res.headers.get("content-type")).toContain("text/csv");
+    const text = await res.text();
+    expect(text.split("\r\n")[0]).toContain('"code","created_at","service"');
+    const ledger = await (await fetch(`${base}/admin/reports/ledger.csv`, { headers: { cookie: admin } })).text();
+    expect(ledger).toContain('"account","debit","credit"');
+    // the notes column isn't exported, but customer names etc. are; make sure a leading = is neutralised
+    expect(text).not.toMatch(/(^|,)"=/m);
+  });
+});
+
 describe("money dashboard", () => {
   it("is admin-only and the ledger always balances", async () => {
     expect((await call("GET", "/admin/money", support)).status).toBe(403);

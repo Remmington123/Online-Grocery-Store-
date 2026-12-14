@@ -5,7 +5,17 @@ import { useState } from "react";
 import { formatMoney, type Currency } from "@groceryy/shared";
 import { api, errorMessage } from "@/lib/api-client";
 
-export type StaffOption = { id: string; name: string; phone: string; canShop: boolean; canDrive: boolean; maxFloatMinor: number; outstandingFloatMinor: number };
+export type StaffOption = {
+  id: string; name: string; phone: string; canShop: boolean; canDrive: boolean; maxFloatMinor: number; outstandingFloatMinor: number;
+  availability?: "ONLINE" | "BUSY" | "OFFLINE"; activeJobs?: number; ratingAvg?: number | null; ratingCount?: number; homeZone?: { name: string } | null;
+};
+
+function describe(o: StaffOption) {
+  const bits = [o.availability === "ONLINE" ? "online" : o.availability === "BUSY" ? "busy" : "offline", `${o.activeJobs ?? 0} job${o.activeJobs === 1 ? "" : "s"}`];
+  if (o.ratingCount) bits.push(`★ ${o.ratingAvg?.toFixed(1)} (${o.ratingCount})`);
+  if (o.homeZone) bits.push(o.homeZone.name);
+  return bits.join(" · ");
+}
 
 function useRun() {
   const router = useRouter();
@@ -73,11 +83,11 @@ export function AssignForm({ orderId, kind, options, floatMinor, currency, curre
         run(() => api("POST", `/admin/orders/${orderId}/assign`, body));
       }}
     >
-      <select name="who" className="field w-auto" defaultValue={current ?? ""} required aria-label={`Choose ${kind}`}>
+      <select name="who" className="field w-auto max-w-full" defaultValue={current ?? usable[0]?.id ?? ""} required aria-label={`Choose ${kind}`}>
         <option value="" disabled>Choose {kind}…</option>
-        {usable.map((o) => (
+        {usable.map((o, i) => (
           <option key={o.id} value={o.id}>
-            {o.name}{kind === "shopper" ? ` (holding ${m(o.outstandingFloatMinor)} of ${m(o.maxFloatMinor)})` : ""}
+            {i === 0 && !current ? "★ Suggested: " : ""}{o.name} — {describe(o)}{kind === "shopper" ? ` · holding ${m(o.outstandingFloatMinor)} of ${m(o.maxFloatMinor)}` : ""}
           </option>
         ))}
       </select>

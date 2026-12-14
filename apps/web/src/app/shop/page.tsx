@@ -25,7 +25,10 @@ export default async function ShopPage({ searchParams }: { searchParams: Promise
             <h2 className="text-lg font-bold group-hover:text-emerald-800">{s.name}</h2>
             <p className="text-sm text-stone-500">{s.address}, {s.suburb}</p>
             {s.description && <p className="mt-2 line-clamp-2 text-sm text-stone-600">{s.description}</p>}
-            <p className="mt-3 text-xs text-stone-500">{s.productCount} products{s.hours ? ` · ${s.hours}` : ""}</p>
+            <p className="mt-3 text-xs text-stone-500">
+              {s.ratingCount > 0 && <><span className="text-amber-500">★</span> {s.ratingAvg?.toFixed(1)} ({s.ratingCount}) · </>}
+              {s.productCount} products{s.hours ? ` · ${s.hours}` : ""}
+            </p>
           </Link>
         ))}
         {stores.length === 0 && <p className="text-stone-500">{q ? "No stores match that search." : "No stores yet."}</p>}

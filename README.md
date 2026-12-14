@@ -54,10 +54,35 @@ npm run lint
 
 CI (`.github/workflows/ci.yml`) runs all of these against a fresh Postgres on every push.
 
-## Phase 1 so far: Shop Anywhere & Deliver for Me
+## What's built
+
+### Phase 1: Shop Anywhere & Deliver for Me
 
 * **Customer** (`/account`): start a Shop Anywhere list or a Deliver for Me request, see the up-front total, pay and enter the reference, accept or decline swaps, follow progress live, and get unspent money back as Groceryy credit.
 * **Admin** (`/admin/orders`): confirm payments, assign a shopper (recording the float sent to them, within their limit) and a driver, close floats when the shopper returns the change, cancel with a full credit. The overview shows money held and checks that the ledger balances.
 * **Shopper / driver** (`/work`): mark items found, not available or suggest a swap; enter the receipt; collect; mark delivered.
 * **Payments** go through a provider adapter (`apps/api/src/payments/providers.ts`). Today only the **manual** provider exists: the customer pays our EcoCash/InnBucks/bank and an admin confirms. Pesepay (or another provider) is added as a new adapter once chosen; capability flags stay `false` until confirmed with the provider.
 * **Money** is recorded in a double-entry ledger (`ledger_*` tables). Balances are always calculated from entries, and each business event can only be posted once.
+* **Credit**: customers can pay all or part of an order with their Groceryy credit, and ask to cash credit out (an admin approves and records the payout).
+* **Photos**: shoppers attach receipts and swap photos, drivers attach pickup and proof-of-delivery photos. Photos are private to the order's people.
+* **Notifications**: an in-app bell plus email through an outbox worker (Mailpit locally). SMS messages are queued but marked skipped until an SMS provider is chosen.
+* **Support desk** (`/support`): customer tickets, internal notes, goodwill credit requests that need an admin's approval (`/admin/approvals`).
+
+### Phase 2: Shop Online
+
+* **Customers** (`/shop`) browse registered stores (no sign-in needed), fill a cart from one store, check out with a live quote and pay. If the store is out of something, that item comes back as credit.
+* **Merchants** (`/merchant`) accept or reject orders, mark lines out of stock, mark the order packed, and manage products, prices and stock. Their statement shows sales less commission and payouts.
+* **Admins** (`/admin/stores`) register stores, link merchant users, set each store's commission (default from the COMMISSION fee rule), and record payouts. Customers can suggest a store (`/account/suggest-store`); duplicates become votes, and everyone who asked is told when it joins.
+* The store is settled in the ledger when the driver collects: the store is owed what was handed over less commission.
+
+### Phase 3: Quality and insight
+
+* **Ratings**: after delivery the customer rates the store, shopper and driver (once each, within 14 days). Staff see their average on `/work`; stores show theirs on `/shop`.
+* **Order again**: one tap refills a Shop Online cart at today's prices, or pre-fills a Shop Anywhere / Deliver for Me form.
+* **Availability and assignment suggestions**: shoppers and drivers say whether they're available. When assigning, the admin list puts the best suggestion first (available, fewest jobs in hand, same zone, well rated). The admin still chooses.
+* **Reports** (`/admin/reports`): orders per day, by service and status, fees, commission, goodwill, ratings and top stores for any date range, with CSV downloads of orders and the ledger. Cells are protected against spreadsheet formula injection.
+
+### Waiting on decisions
+
+* **Online payments**: add a Pesepay (or other) adapter in `apps/api/src/payments/providers.ts` once the provider is chosen and its capabilities are confirmed.
+* **SMS**: add a sender in `notifications.service.ts` (`send`) once an SMS provider is chosen.
