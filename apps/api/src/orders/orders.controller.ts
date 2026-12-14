@@ -243,7 +243,7 @@ export class AdminOrdersController {
   @Roles("admin")
   async money() {
     const neg = async (code: string) => -(await this.ledger.balance(code));
-    const [cash, held, fees, floats, wallets, pendingPayments, imbalance] = await Promise.all([
+    const [cash, held, fees, floats, wallets, pendingPayments, imbalance, goodwill, cashoutsPending, toApprove] = await Promise.all([
       this.ledger.balance(acct.cash("USD")),
       neg(acct.held("USD")),
       neg(acct.fees("USD")),
@@ -251,6 +251,12 @@ export class AdminOrdersController {
       this.ledger.balanceByPrefix("wallet:").then((x) => -x),
       this.prisma.payment.aggregate({ where: { status: "PENDING" }, _sum: { amountMinor: true }, _count: true }),
       this.ledger.totalImbalance(),
+      this.ledger.balance(acct.goodwill("USD")),
+      neg(acct.cashoutsPending("USD")),
+      Promise.all([
+        this.prisma.creditRequest.count({ where: { status: "REQUESTED" } }),
+        this.prisma.cashout.count({ where: { status: "REQUESTED" } }),
+      ]),
     ]);
     return {
       currency: "USD",
@@ -259,6 +265,9 @@ export class AdminOrdersController {
       feeRevenueMinor: fees,
       floatsOutstandingMinor: floats,
       customerCreditMinor: wallets,
+      goodwillMinor: goodwill,
+      cashoutsPendingMinor: cashoutsPending,
+      approvals: { credits: toApprove[0], cashouts: toApprove[1] },
       pendingPayments: { count: pendingPayments._count, amountMinor: pendingPayments._sum.amountMinor ?? 0 },
       ledgerBalanced: imbalance === 0,
       summary: `Holding ${formatMoney(cash, "USD")}: ${formatMoney(held, "USD")} customer deposits, ${formatMoney(wallets, "USD")} customer credit, ${formatMoney(fees, "USD")} fees earned.`,

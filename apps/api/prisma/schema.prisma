@@ -52,6 +52,11 @@ model User {
   shoppingJobs    Order[]          @relation("ShopperOrders")
   deliveryJobs    Order[]          @relation("DriverOrders")
   notifications   Notification[]
+  ticketsOpened   Ticket[]         @relation("CustomerTickets")
+  ticketsAssigned Ticket[]         @relation("AssignedTickets")
+  ticketMessages  TicketMessage[]  @relation("TicketMessages")
+  creditsReceived CreditRequest[]  @relation("CreditsReceived")
+  cashouts        Cashout[]        @relation("Cashouts")
 
   @@map("users")
 }
@@ -349,6 +354,7 @@ model Order {
   events   OrderEvent[]
   payments Payment[]
   photos   Photo[]
+  tickets  Ticket[]
 
   @@index([customerId, createdAt])
   @@index([status])
@@ -573,4 +579,104 @@ model OutboundMessage {
 
   @@index([status, sendAfter])
   @@map("outbound_messages")
+}
+
+// ================================================================ support
+
+enum TicketStatus {
+  OPEN
+  WAITING_CUSTOMER
+  RESOLVED
+}
+
+model Ticket {
+  id         String       @id @default(uuid()) @db.Uuid
+  code       String       @unique
+  customerId String       @map("customer_id") @db.Uuid
+  orderId    String?      @map("order_id") @db.Uuid
+  category   String
+  subject    String
+  status     TicketStatus @default(OPEN)
+  assigneeId String?      @map("assignee_id") @db.Uuid
+  createdAt  DateTime     @default(now()) @map("created_at")
+  updatedAt  DateTime     @updatedAt @map("updated_at")
+  resolvedAt DateTime?    @map("resolved_at")
+
+  customer User            @relation("CustomerTickets", fields: [customerId], references: [id])
+  assignee User?           @relation("AssignedTickets", fields: [assigneeId], references: [id])
+  order    Order?          @relation(fields: [orderId], references: [id])
+  messages TicketMessage[]
+  credits  CreditRequest[]
+
+  @@index([status, updatedAt])
+  @@index([customerId])
+  @@map("tickets")
+}
+
+model TicketMessage {
+  id        String   @id @default(uuid()) @db.Uuid
+  ticketId  String   @map("ticket_id") @db.Uuid
+  authorId  String   @map("author_id") @db.Uuid
+  body      String
+  /// Internal notes are only visible to support staff and admins.
+  internal  Boolean  @default(false)
+  createdAt DateTime @default(now()) @map("created_at")
+
+  ticket Ticket @relation(fields: [ticketId], references: [id], onDelete: Cascade)
+  author User   @relation("TicketMessages", fields: [authorId], references: [id])
+
+  @@index([ticketId, createdAt])
+  @@map("ticket_messages")
+}
+
+enum RequestStatus {
+  REQUESTED
+  APPROVED
+  REJECTED
+  CANCELLED
+}
+
+/// Goodwill / correction credit. Support asks, an admin approves; only then is the ledger posted.
+model CreditRequest {
+  id           String        @id @default(uuid()) @db.Uuid
+  customerId   String        @map("customer_id") @db.Uuid
+  ticketId     String?       @map("ticket_id") @db.Uuid
+  orderId      String?       @map("order_id") @db.Uuid
+  currency     Currency      @default(USD)
+  amountMinor  Int           @map("amount_minor")
+  reason       String
+  status       RequestStatus @default(REQUESTED)
+  requestedBy  String        @map("requested_by") @db.Uuid
+  decidedBy    String?       @map("decided_by") @db.Uuid
+  decisionNote String?       @map("decision_note")
+  createdAt    DateTime      @default(now()) @map("created_at")
+  decidedAt    DateTime?     @map("decided_at")
+
+  customer User    @relation("CreditsReceived", fields: [customerId], references: [id])
+  ticket   Ticket? @relation(fields: [ticketId], references: [id])
+
+  @@index([status])
+  @@map("credit_requests")
+}
+
+/// Customer withdraws Groceryy credit as cash / mobile money. The amount is reserved on request
+/// (moved out of the wallet) so it can't also be spent; an admin pays it and records the reference.
+model Cashout {
+  id           String        @id @default(uuid()) @db.Uuid
+  customerId   String        @map("customer_id") @db.Uuid
+  currency     Currency      @default(USD)
+  amountMinor  Int           @map("amount_minor")
+  method       String
+  toPhone      String        @map("to_phone")
+  status       RequestStatus @default(REQUESTED)
+  ref          String?
+  decidedBy    String?       @map("decided_by") @db.Uuid
+  decisionNote String?       @map("decision_note")
+  createdAt    DateTime      @default(now()) @map("created_at")
+  decidedAt    DateTime?     @map("decided_at")
+
+  customer User @relation("Cashouts", fields: [customerId], references: [id])
+
+  @@index([status])
+  @@map("cashouts")
 }

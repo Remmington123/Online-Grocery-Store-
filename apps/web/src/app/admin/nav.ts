@@ -1,6 +1,7 @@
 export const ADMIN_NAV = [
   { href: "/admin", label: "Overview" },
   { href: "/admin/orders", label: "Orders" },
+  { href: "/admin/approvals", label: "Approvals" },
   { href: "/admin/users", label: "Users & roles" },
   { href: "/admin/fees", label: "Fees" },
   { href: "/admin/zones", label: "Delivery zones" },

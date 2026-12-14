@@ -14,6 +14,9 @@ type Money = {
   floatsOutstandingMinor: number;
   customerCreditMinor: number;
   pendingPayments: { count: number; amountMinor: number };
+  goodwillMinor: number;
+  cashoutsPendingMinor: number;
+  approvals: { credits: number; cashouts: number };
   ledgerBalanced: boolean;
 };
 
@@ -40,11 +43,14 @@ export default async function AdminHome() {
   const moneyTiles: [string, string, string | null][] = mo
     ? [
         ["Payments to check", `${mo.pendingPayments.count} · ${usd(mo.pendingPayments.amountMinor)}`, "/admin/orders?status=AWAITING_PAYMENT"],
+        ["Approvals waiting", `${mo.approvals.credits + mo.approvals.cashouts}`, "/admin/approvals"],
         ["Business cash", usd(mo.businessCashMinor), null],
         ["Customer deposits held", usd(mo.depositsHeldMinor), null],
         ["Floats with shoppers", usd(mo.floatsOutstandingMinor), null],
         ["Customer credit owed", usd(mo.customerCreditMinor), null],
+        ["Cash-outs to pay", usd(mo.cashoutsPendingMinor), "/admin/approvals"],
         ["Fees earned", usd(mo.feeRevenueMinor), null],
+        ["Goodwill credit given", usd(mo.goodwillMinor), null],
       ]
     : [];
 
@@ -61,7 +67,7 @@ export default async function AdminHome() {
               {mo.ledgerBalanced ? "Ledger balanced" : "Ledger out of balance!"}
             </span>
           </div>
-          <div className="mt-3 grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-6">
+          <div className="mt-3 grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-3">
             {moneyTiles.map(([label, value, href]) => {
               const inner = (
                 <>
@@ -90,11 +96,10 @@ export default async function AdminHome() {
       </div>
       <div className="mt-6 grid gap-4 md:grid-cols-2">
         <ComingSoon
-          phase="Phase 1 · next"
-          title="Still to come in Phase 1"
-          items={["Online payments (Pesepay or the provider you choose) alongside manual", "Receipt and delivery photos", "SMS / email notifications", "Support tickets and cash refunds"]}
+          phase="Waiting on you"
+          title="Needs a decision before it can be built"
+          items={["Online payments: choose Pesepay or another provider, then we verify what it supports", "SMS: choose an SMS / WhatsApp provider (messages are already queued under Messages)"]}
         />
-        <ComingSoon phase="Phase 2–3" title="Stores & performance" items={["Store registration requests", "Shopper and delivery performance", "Complaints, reports and exports"]} />
       </div>
     </PortalShell>
   );

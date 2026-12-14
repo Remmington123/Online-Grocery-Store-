@@ -324,11 +324,77 @@ describe("Groceryy credit", () => {
   });
 });
 
+describe("support desk, credits and cash-outs", () => {
+  it("customer opens a request; support replies; internal notes stay internal; others can't see it", async () => {
+    const t = ok(await call("POST", "/me/tickets", customer, { category: "MISSING_ITEM", subject: "Bread missing", body: "The bread wasn't in the bag." }), 201);
+    expect(t.code).toMatch(/^T-/);
+    expect(ok(await call("GET", "/me/notifications", support)).items[0].title).toBe(`New request ${t.code}`);
+
+    expect([403, 404]).toContain((await call("GET", `/me/tickets/${t.id}`, other)).status);
+    expect((await call("GET", "/desk/tickets", customer)).status).toBe(403);
+    expect(ok(await call("GET", "/desk/tickets?status=OPEN", support)).some((x: { id: string }) => x.id === t.id)).toBe(true);
+
+    ok(await call("POST", `/desk/tickets/${t.id}/messages`, support, { body: "Customer has ordered with us before; likely genuine.", internal: true }), 201);
+    const after = ok(await call("POST", `/desk/tickets/${t.id}/messages`, support, { body: "Sorry about that! We'll credit you." }), 201);
+    expect(after.status).toBe("WAITING_CUSTOMER");
+
+    const seen = ok(await call("GET", `/me/tickets/${t.id}`, customer));
+    expect(seen.messages).toHaveLength(2); // internal note hidden
+    expect(seen.messages[1].author.name).toContain("(Groceryy support)");
+    expect((await call("POST", `/desk/tickets/${t.id}/messages`, customer, { body: "x" })).status).toBe(403);
+
+    const replied = ok(await call("POST", `/me/tickets/${t.id}/messages`, customer, { body: "Thanks" }), 201);
+    expect(replied.status).toBe("OPEN");
+  });
+
+  it("support asks for a credit; only an admin can approve it; it lands in the wallet once", async () => {
+    const before = await walletBalance();
+    const me = ok(await call("GET", "/auth/me", customer)).user.id;
+    const t = ok(await call("POST", "/me/tickets", customer, { category: "DAMAGED", subject: "Eggs broken", body: "Half the eggs were broken." }), 201);
+    const c = ok(await call("POST", "/desk/credits", support, { customerId: me, ticketId: t.id, amountMinor: 250, reason: "Broken eggs" }), 201);
+    expect(c.status).toBe("REQUESTED");
+    expect(await walletBalance()).toBe(before); // nothing until approved
+
+    expect((await call("POST", `/admin/credits/${c.id}/decide`, support, { approve: true })).status).toBe(403);
+    ok(await call("POST", `/admin/credits/${c.id}/decide`, admin, { approve: true, note: "ok" }));
+    expect(await walletBalance()).toBe(before + 250);
+    expect((await call("POST", `/admin/credits/${c.id}/decide`, admin, { approve: true })).status).toBe(409);
+
+    const seen = ok(await call("GET", `/me/tickets/${t.id}`, customer));
+    expect(seen.credits).toEqual([expect.objectContaining({ amountMinor: 250, status: "APPROVED" })]);
+    ok(await call("POST", `/desk/tickets/${t.id}/status`, support, { status: "RESOLVED" }));
+  });
+
+  it("cash-out reserves credit immediately, and is either paid or returned", async () => {
+    const before = await walletBalance();
+    expect((await call("POST", "/me/cashouts", customer, { amountMinor: before + 100, method: "ecocash", toPhone: "0770000010" })).status).toBe(400);
+
+    const a = ok(await call("POST", "/me/cashouts", customer, { amountMinor: 300, method: "ecocash", toPhone: "0770000010" }), 201);
+    expect(await walletBalance()).toBe(before - 300);
+    ok(await call("POST", `/me/cashouts/${a.id}/cancel`, customer));
+    expect(await walletBalance()).toBe(before);
+    expect((await call("POST", `/me/cashouts/${a.id}/cancel`, customer)).status).toBe(409);
+
+    const b = ok(await call("POST", "/me/cashouts", customer, { amountMinor: 200, method: "ecocash", toPhone: "0770000010" }), 201);
+    expect((await call("POST", `/admin/cashouts/${b.id}/paid`, support, { ref: "X" })).status).toBe(403);
+    const paid = ok(await call("POST", `/admin/cashouts/${b.id}/paid`, admin, { ref: "ECO-OUT-1" }));
+    expect(paid.status).toBe("APPROVED");
+    expect(await walletBalance()).toBe(before - 200);
+    expect((await call("POST", `/admin/cashouts/${b.id}/reject`, admin, { reason: "late" })).status).toBe(409);
+
+    const c = ok(await call("POST", "/me/cashouts", customer, { amountMinor: 100, method: "innbucks", toPhone: "0770000010" }), 201);
+    ok(await call("POST", `/admin/cashouts/${c.id}/reject`, admin, { reason: "Number not registered" }));
+    expect(await walletBalance()).toBe(before - 200);
+  });
+});
+
 describe("money dashboard", () => {
   it("is admin-only and the ledger always balances", async () => {
     expect((await call("GET", "/admin/money", support)).status).toBe(403);
     const m = ok(await call("GET", "/admin/money", admin));
     expect(m.ledgerBalanced).toBe(true);
-    expect(m.businessCashMinor).toBe(m.depositsHeldMinor + m.customerCreditMinor + m.feeRevenueMinor - m.floatsOutstandingMinor);
+    expect(m.businessCashMinor).toBe(
+      m.depositsHeldMinor + m.customerCreditMinor + m.cashoutsPendingMinor + m.feeRevenueMinor - m.floatsOutstandingMinor - m.goodwillMinor,
+    );
   });
 });

@@ -11,6 +11,8 @@ import { HealthController } from "./health.controller";
 import { PhotoStorage, PhotosController } from "./photos/photos";
 import { NotificationsService } from "./notifications/notifications.service";
 import { NotificationsController, OutboxController } from "./notifications/notifications.controller";
+import { SupportService } from "./support/support.service";
+import { ApprovalsController, CustomerSupportController, DeskController } from "./support/support.controller";
 import { LedgerService } from "./ledger/ledger.service";
 import { OrdersService } from "./orders/orders.service";
 import { AdminOrdersController, CustomerOrdersController, WalletController, WorkController } from "./orders/orders.controller";
@@ -32,7 +34,10 @@ import { AdminOrdersController, CustomerOrdersController, WalletController, Work
     PhotosController,
     NotificationsController,
     OutboxController,
+    CustomerSupportController,
+    DeskController,
+    ApprovalsController,
   ],
-  providers: [PricingService, LedgerService, OrdersService, PhotoStorage, NotificationsService],
+  providers: [PricingService, LedgerService, OrdersService, PhotoStorage, NotificationsService, SupportService],
 })
 export class AppModule {}

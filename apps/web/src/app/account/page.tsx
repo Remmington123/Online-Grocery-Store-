@@ -6,16 +6,18 @@ import { StatusPill } from "@/components/order-bits";
 import { apiGet, requireRole } from "@/lib/api-server";
 import { SERVICE_LABELS, when, type OrderSummary } from "@/lib/orders";
 import { AddressBook, type Address } from "./address-book";
+import { CreditCard } from "./credit-card";
 
 export const metadata: Metadata = { title: "My account" };
 
 export default async function AccountPage() {
   const me = await requireRole(["customer"], "/account");
-  const [addresses, zones, orders, wallet] = await Promise.all([
+  const [addresses, zones, orders, wallet, cashouts] = await Promise.all([
     apiGet<Address[]>("/me/addresses"),
     apiGet<{ id: string; name: string; suburbs: string[] }[]>("/pricing/zones"),
     apiGet<OrderSummary[]>("/orders"),
     apiGet<{ balanceMinor: number }>("/me/wallet"),
+    apiGet<Parameters<typeof CreditCard>[0]["cashouts"]>("/me/cashouts"),
   ]);
   const suburbs = zones.ok ? zones.data.flatMap((z) => z.suburbs).sort() : [];
   const list = orders.ok ? orders.data : [];
@@ -27,11 +29,14 @@ export default async function AccountPage() {
           <h1 className="text-2xl font-bold">Hi {me.name.split(" ")[0]} 👋</h1>
           <p className="mt-1 text-stone-600">What can we get for you today?</p>
         </div>
-        {credit > 0 && (
-          <div className="rounded-2xl bg-emerald-50 px-4 py-2 text-sm text-emerald-900">
-            Groceryy credit: <strong className="tabular-nums">{formatMoney(credit, "USD")}</strong>
-          </div>
-        )}
+        <div className="flex flex-wrap items-center gap-2">
+          {credit > 0 && (
+            <div className="rounded-2xl bg-emerald-50 px-4 py-2 text-sm text-emerald-900">
+              Groceryy credit: <strong className="tabular-nums">{formatMoney(credit, "USD")}</strong>
+            </div>
+          )}
+          <Link href="/account/support" className="btn-ghost text-sm">Help</Link>
+        </div>
       </div>
 
       <div className="mt-5 grid gap-4 sm:grid-cols-2">
@@ -64,7 +69,10 @@ export default async function AccountPage() {
             {list.length === 0 && <li className="px-5 pb-5 text-sm text-stone-500">No orders yet. Start one above.</li>}
           </ul>
         </section>
-        <AddressBook initial={addresses.ok ? addresses.data : []} suburbs={suburbs} defaultName={me.name} defaultPhone={me.phone} />
+        <div className="space-y-6">
+          <CreditCard balanceMinor={credit} cashouts={cashouts.ok ? cashouts.data : []} phone={me.phone} />
+          <AddressBook initial={addresses.ok ? addresses.data : []} suburbs={suburbs} defaultName={me.name} defaultPhone={me.phone} />
+        </div>
       </div>
     </PortalShell>
   );

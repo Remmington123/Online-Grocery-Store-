@@ -133,6 +133,7 @@ export default async function OrderPage({ params }: PageProps<"/account/orders/[
             <h2 className="mb-2 text-lg font-bold">Money</h2>
             <MoneyLines order={o} />
           </section>
+          <Link href={`/account/support?order=${o.id}`} className="btn-ghost w-full text-center">Get help with this order</Link>
           {canCancel && (
             <ActionButton
               label="Cancel order"
