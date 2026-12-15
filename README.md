@@ -47,10 +47,16 @@ All fees are rows in `fee_rules`, edited at `/admin/fees`. Percentages are store
 ## Tests
 
 ```powershell
-npm run test        # shared unit tests + API end-to-end tests (needs the seeded dev database)
+npm run test        # shared unit tests + API end-to-end tests
 npm run typecheck
 npm run lint
 ```
+
+The API tests never touch your development database. They use their own database, named like
+`DATABASE_URL`'s with `_test` added (`groceryy_test`), or `TEST_DATABASE_URL` if you set it. Before each run
+`apps/api/test/global-setup.ts` creates it if needed, then wipes, migrates and seeds it, so every run starts
+from the same state. It refuses to reset a database whose name doesn't end in `_test`. Test photos go to
+`apps/api/storage-test/`.
 
 CI (`.github/workflows/ci.yml`) runs all of these against a fresh Postgres on every push.
 

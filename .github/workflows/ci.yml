@@ -35,8 +35,7 @@ jobs:
       - run: npm run build -w @groceryy/shared
       - run: npm run test -w @groceryy/shared
       - run: npx -w @groceryy/api prisma generate
-      - run: npm run db:deploy -w @groceryy/api
-      - run: npm run db:seed -w @groceryy/api
+      # The API tests create, migrate and seed their own groceryy_test database.
       - run: npm run typecheck
       - run: npm run lint -w @groceryy/web
       - run: npm run test -w @groceryy/api
