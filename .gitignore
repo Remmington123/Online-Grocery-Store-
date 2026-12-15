@@ -28,3 +28,6 @@ Thumbs.db
 
 # large media (keep marketing videos out of git)
 marketing/*.mp4
+
+# launcher logs
+logs/

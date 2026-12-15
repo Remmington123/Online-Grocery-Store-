@@ -1,4 +1,4 @@
-' Groceryy desktop launcher (the "Groceryy" desktop shortcut runs this).
+' Launcher for the original clickable prototype (port 3100). The real system uses scripts\start-groceryy.ps1.
 ' - If the app is already running, it just opens it in the browser.
 ' - Otherwise it rebuilds the app (only if the code changed since the last build),
 '   starts it hidden in the background on port 3100, waits until it is ready,
@@ -10,7 +10,7 @@ Dim shell, fso, root, webDir, url
 Set shell = CreateObject("WScript.Shell")
 Set fso = CreateObject("Scripting.FileSystemObject")
 root = fso.GetParentFolderName(WScript.ScriptFullName)
-webDir = fso.BuildPath(root, "prototype")
+webDir = root   ' this script lives in the prototype folder
 url = "http://localhost:" & PORT
 
 Function AppIsUp()

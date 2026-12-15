@@ -24,6 +24,23 @@ npm run db:seed                          # roles, Harare zones, starter fees, ad
 npm run dev                              # API on :4000, web on http://localhost:3000
 ```
 
+## Start with one click (Windows)
+
+The **Groceryy** desktop shortcut runs `scripts/start-groceryy.ps1`. It starts Docker Desktop and the
+database if needed, applies new migrations, rebuilds only what changed, starts the API (4000) and website
+(3000) in the background and opens http://localhost:3000. Clicking it again while it's running just
+opens the browser. Logs go to `logs/`.
+
+To recreate the shortcut: target `powershell.exe -NoProfile -ExecutionPolicy Bypass -File
+"C:\Projects\Groceryy\scripts\start-groceryy.ps1"`, icon `groceryy.ico`.
+
+```powershell
+.\scripts\stop-groceryy.ps1        # stop the API and website
+.\scripts\stop-groceryy.ps1 -All   # also stop the database and email containers
+```
+
+The original clickable prototype has its own launcher: `prototype/launch-prototype.vbs` (port 3100).
+
 ## Logging in (development seed)
 
 | Who | Phone | Password |
