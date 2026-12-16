@@ -7,6 +7,7 @@ import { PrismaPg } from "@prisma/adapter-pg";
 import { normaliseZwPhone, ROLES, type Role } from "@groceryy/shared";
 import { PrismaClient } from "../src/generated/prisma/client";
 import { hashPassword } from "../src/auth/passwords";
+import { ZIM_PLACES } from "./zim-places";
 
 const prisma = new PrismaClient({ adapter: new PrismaPg({ connectionString: process.env.DATABASE_URL! }) });
 
@@ -20,10 +21,7 @@ const ZONES = [
  * Cities Groceryy can grow into. Only Harare starts live; an admin switches each other city on
  * (Admin, then Cities) once it has zones, delivery fees and local shoppers and drivers.
  */
-const CITIES = [
-  "Harare", "Bulawayo", "Chitungwiza", "Mutare", "Gweru", "Epworth", "Kwekwe", "Kadoma", "Masvingo",
-  "Chinhoyi", "Marondera", "Norton", "Bindura", "Ruwa", "Zvishavane", "Victoria Falls", "Hwange", "Kariba", "Beitbridge", "Rusape",
-];
+const CITIES = Object.keys(ZIM_PLACES);
 
 /** Starter zones so Bulawayo can be switched on quickly. Edit them before launch. */
 const BULAWAYO_ZONES = [
@@ -35,7 +33,10 @@ async function main() {
   for (const code of ROLES) await prisma.role.upsert({ where: { code }, create: { code }, update: {} });
 
   for (const [i, name] of CITIES.entries()) {
-    await prisma.city.upsert({ where: { name }, create: { name, active: name === "Harare", sortOrder: i + 1 }, update: {} });
+    const suburbs = ZIM_PLACES[name];
+    await prisma.city.upsert({ where: { name }, create: { name, active: name === "Harare", sortOrder: i + 1, suburbs }, update: {} });
+    // Fill in suburb suggestions once; after that admins own the list.
+    await prisma.city.updateMany({ where: { name, suburbs: { isEmpty: true } }, data: { suburbs } });
   }
 
   const zoneIds: Record<string, string> = {};

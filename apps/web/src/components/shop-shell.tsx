@@ -8,7 +8,7 @@ export function ShopShell({ me, children }: { me: Me | null; children: React.Rea
   if (me) return <PortalShell me={me} active="/shop">{children}</PortalShell>;
   return (
     <>
-      <header className="border-b border-stone-200 bg-white">
+      <header className="glass-bar">
         <div className="mx-auto flex max-w-6xl items-center gap-3 px-4 py-3">
           <Logo />
           <Link href="/shop" className="rounded-full bg-emerald-700 px-3 py-1.5 text-sm font-medium text-white">Shop Online</Link>

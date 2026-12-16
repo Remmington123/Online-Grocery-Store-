@@ -36,6 +36,13 @@ export class PricingPublicController {
     });
   }
 
+  /** Every city in Zimbabwe on our list (live or coming soon) with suburb suggestions, for address forms. */
+  @Public()
+  @Get("places")
+  places() {
+    return this.pricing.allPlaces();
+  }
+
   /** Cities we deliver in today, each with its suburbs. */
   @Public()
   @Get("cities")
@@ -118,6 +125,7 @@ export class PricingAdminController {
       if (problems.length) throw new BadRequestException(problems.join(" "));
     }
     const city = await this.prisma.city.update({ where: { name }, data });
+    if (data.active !== before.active || data.name !== name) await this.pricing.rematchAddresses(city.name);
     await this.audit.log({ actorId: me.id, action: "city.update", entityType: "city", entityId: city.name, before, after: city, ip: clientIp(req) });
     return city;
   }
@@ -132,6 +140,7 @@ export class PricingAdminController {
   async createZone(@Body() body: unknown, @CurrentUser() me: AuthUser, @Req() req: AppRequest) {
     const data = await this.knownCity(parse(zoneSchema, body));
     const zone = await this.prisma.zone.create({ data });
+    await this.pricing.rematchAddresses(zone.city);
     await this.audit.log({ actorId: me.id, action: "zone.create", entityType: "zone", entityId: zone.id, after: zone, ip: clientIp(req) });
     return zone;
   }
@@ -142,6 +151,8 @@ export class PricingAdminController {
     const before = await this.prisma.zone.findUnique({ where: { id } });
     if (!before) throw new NotFoundException();
     const zone = await this.prisma.zone.update({ where: { id }, data });
+    await this.pricing.rematchAddresses(zone.city);
+    if (before.city !== zone.city) await this.pricing.rematchAddresses(before.city);
     await this.audit.log({ actorId: me.id, action: "zone.update", entityType: "zone", entityId: id, before, after: zone, ip: clientIp(req) });
     return zone;
   }

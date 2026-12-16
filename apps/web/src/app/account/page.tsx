@@ -5,7 +5,7 @@ import { PortalShell } from "@/components/portal-shell";
 import { StatusPill } from "@/components/order-bits";
 import { apiGet, requireRole } from "@/lib/api-server";
 import { SERVICE_LABELS, when, type OrderSummary } from "@/lib/orders";
-import type { LiveCity } from "@/lib/shop";
+import type { Place } from "@/lib/shop";
 import { AddressBook, type Address } from "./address-book";
 import { CreditCard } from "./credit-card";
 
@@ -15,7 +15,7 @@ export default async function AccountPage() {
   const me = await requireRole(["customer"], "/account");
   const [addresses, zones, orders, wallet, cashouts] = await Promise.all([
     apiGet<Address[]>("/me/addresses"),
-    apiGet<LiveCity[]>("/pricing/cities"),
+    apiGet<Place[]>("/pricing/places"),
     apiGet<OrderSummary[]>("/orders"),
     apiGet<{ balanceMinor: number }>("/me/wallet"),
     apiGet<Parameters<typeof CreditCard>[0]["cashouts"]>("/me/cashouts"),

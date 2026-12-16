@@ -542,6 +542,13 @@ describe("nationwide: cities go live one at a time", () => {
   let bulawayoAddress = "";
 
   it("only live cities are offered; an address in a city that isn't live gets no zone and can't be ordered to", async () => {
+    // Address forms list every city (so anyone in Zimbabwe can save an address), with suburbs.
+    const places = ok(await call("GET", "/pricing/places", "")) as { name: string; live: boolean; suburbs: string[] }[];
+    expect(places.find((c) => c.name === "Harare")).toMatchObject({ live: true });
+    expect(places.find((c) => c.name === "Mutare")).toMatchObject({ live: false });
+    expect(places.find((c) => c.name === "Bulawayo")!.suburbs).toContain("Famona");
+    expect(places.length).toBeGreaterThan(10);
+
     const live = ok(await call("GET", "/pricing/cities", "")) as { name: string; suburbs: string[] }[];
     expect(live.map((c) => c.name)).toContain("Harare");
     expect(live.map((c) => c.name)).not.toContain("Bulawayo");
@@ -576,8 +583,9 @@ describe("nationwide: cities go live one at a time", () => {
     ok(await call("PUT", "/admin/pricing/cities/Bulawayo", admin, { name: "Bulawayo", active: true, sortOrder: 2 }));
     expect((ok(await call("GET", "/pricing/cities", "")) as { name: string }[]).map((c) => c.name)).toContain("Bulawayo");
     expect(ok(await call("POST", "/pricing/quote", "", { service: "DELIVER", suburb: "Famona", city: "Bulawayo", goodsMinor: 0 })).delivers).toBe(true);
-    const a = ok(await call("PUT", `/me/addresses/${bulawayoAddress}`, customer, { label: "Byo", recipientName: "Demo", recipientPhone: "0770000010", line1: "3 Fife St", suburb: "Famona", city: "Bulawayo" }));
-    expect(a.zoneId).not.toBeNull();
+    // The address saved before launch now has a zone, without the customer re-entering it.
+    const mine = ok(await call("GET", "/me/addresses", customer)) as { id: string; zone: { city: string } | null }[];
+    expect(mine.find((x) => x.id === bulawayoAddress)!.zone?.city).toBe("Bulawayo");
 
     // A Bulawayo store shows up for Bulawayo only.
     const store = ok(await call("POST", "/admin/stores", admin, { name: "Byo Test Grocer " + Date.now(), address: "1 Main St", suburb: "Suburbs", city: "Bulawayo", status: "ACTIVE" }), 201);

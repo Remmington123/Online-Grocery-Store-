@@ -851,6 +851,8 @@ model Rating {
 model City {
   name      String   @id
   active    Boolean  @default(false)
+  /// Known suburbs (suggestions for address forms). Delivery is decided by zones, not this list.
+  suburbs   String[] @default([])
   sortOrder Int      @default(100) @map("sort_order")
   createdAt DateTime @default(now()) @map("created_at")
 

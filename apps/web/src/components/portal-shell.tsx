@@ -28,7 +28,7 @@ export function PortalShell({
   const areas = AREAS.filter((a) => a.roles.some((r) => me.roles.includes(r)));
   return (
     <>
-      <header className="border-b border-stone-200 bg-white">
+      <header className="glass-bar">
         <div className="mx-auto flex max-w-6xl flex-wrap items-center gap-x-4 gap-y-2 px-4 py-3">
           <Logo />
           <nav className="flex flex-wrap gap-1 text-sm font-medium">

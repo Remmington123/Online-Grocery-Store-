@@ -44,6 +44,42 @@ export class PricingService {
   }
 
   /**
+   * Every city on the list, live or not, with suburb suggestions (its own list plus every suburb in
+   * its active zones). Address forms use this so customers anywhere in Zimbabwe can save an address.
+   */
+  async allPlaces() {
+    const cities = await this.prisma.city.findMany({
+      orderBy: [{ sortOrder: "asc" }, { name: "asc" }],
+      include: { zones: { where: { active: true }, select: { suburbs: true } } },
+    });
+    return cities.map((c) => ({
+      name: c.name,
+      live: c.active,
+      suburbs: [...new Set([...c.suburbs, ...c.zones.flatMap((z) => z.suburbs)])].sort((a, b) => a.localeCompare(b)),
+    }));
+  }
+
+  /**
+   * Re-match saved addresses in a city to its zones. Run after a city goes live or is switched off,
+   * or its zones change, so addresses saved before launch start working without being re-entered.
+   */
+  async rematchAddresses(city: string) {
+    const addresses = await this.prisma.address.findMany({
+      where: { city: { equals: city, mode: "insensitive" } },
+      select: { id: true, suburb: true, city: true, zoneId: true },
+    });
+    let changed = 0;
+    for (const a of addresses) {
+      const zoneId = (await this.zoneForSuburb(a.suburb, a.city))?.id ?? null;
+      if (zoneId !== a.zoneId) {
+        await this.prisma.address.update({ where: { id: a.id }, data: { zoneId } });
+        changed++;
+      }
+    }
+    return changed;
+  }
+
+  /**
    * Why a city can't go live yet (empty when it can): it needs at least one active zone, and every
    * active zone needs a delivery fee (its own rule or one that applies to every zone).
    */

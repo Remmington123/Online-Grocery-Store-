@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import { api, errorMessage } from "@/lib/api-client";
-import type { LiveCity } from "@/lib/shop";
+import type { Place } from "@/lib/shop";
 
 export type Address = {
   id: string;
@@ -17,10 +17,13 @@ export type Address = {
   zone: { id: string; name: string; city?: string } | null;
 };
 
-export function AddressBook({ initial, cities, defaultName, defaultPhone }: { initial: Address[]; cities: LiveCity[]; defaultName: string; defaultPhone: string }) {
+export function AddressBook({ initial, cities, defaultName, defaultPhone }: { initial: Address[]; cities: Place[]; defaultName: string; defaultPhone: string }) {
   const [items, setItems] = useState(initial);
-  const [city, setCity] = useState(cities[0]?.name ?? "Harare");
-  const suburbs = cities.find((c) => c.name === city)?.suburbs ?? [];
+  const [city, setCity] = useState(cities.find((c) => c.live)?.name ?? cities[0]?.name ?? "Harare");
+  const place = cities.find((c) => c.name === city);
+  const suburbs = place?.suburbs ?? [];
+  const live = cities.filter((c) => c.live);
+  const soon = cities.filter((c) => !c.live);
   const [adding, setAdding] = useState(initial.length === 0);
   const [error, setError] = useState<string | null>(null);
   const [pending, setPending] = useState(false);
@@ -76,17 +79,26 @@ export function AddressBook({ initial, cities, defaultName, defaultPhone }: { in
           <div>
             <label className="label" htmlFor="city">City or town</label>
             <select id="city" name="city" className="field" value={city} onChange={(e) => setCity(e.target.value)}>
-              {cities.map((c) => <option key={c.name} value={c.name}>{c.name}</option>)}
+              <optgroup label="Delivering now">
+                {live.map((c) => <option key={c.name} value={c.name}>{c.name}</option>)}
+              </optgroup>
+              {soon.length > 0 && (
+                <optgroup label="Coming soon">
+                  {soon.map((c) => <option key={c.name} value={c.name}>{c.name} (coming soon)</option>)}
+                </optgroup>
+              )}
             </select>
           </div>
           <div>
             <label className="label" htmlFor="suburb">Suburb</label>
-            <input id="suburb" name="suburb" className="field" list="suburbs" required />
+            <input id="suburb" name="suburb" className="field" list="suburbs" required placeholder={suburbs.length ? `e.g. ${suburbs[0]}` : "Your suburb"} key={city} />
             <datalist id="suburbs">{suburbs.map((s) => <option key={s} value={s} />)}</datalist>
           </div>
-          <p className="text-xs text-stone-500 sm:col-span-2 sm:self-center">
-            Groceryy is opening across Zimbabwe city by city. Your town isn&apos;t listed yet? We&apos;re not delivering there yet, but it&apos;s coming.
-          </p>
+          {place && !place.live && (
+            <p className="rounded-xl bg-amber-50 p-3 text-sm text-amber-900 sm:col-span-2">
+              We&apos;re not delivering in {place.name} yet. You can still save this address: it will start working the day we launch there.
+            </p>
+          )}
           <div className="sm:col-span-2">
             <label className="label" htmlFor="line1">Street address</label>
             <input id="line1" name="line1" className="field" placeholder="24 Kingsmead Road" required />

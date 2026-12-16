@@ -25,7 +25,7 @@ export function CartBar() {
   const { cart, count, subtotalMinor } = useCart();
   if (!cart || count === 0) return null;
   return (
-    <div className="fixed inset-x-0 bottom-0 z-10 border-t border-stone-200 bg-white/95 shadow-lg backdrop-blur">
+    <div className="fixed inset-x-0 bottom-0 z-10 border-t border-white/60 bg-white/65 shadow-lg backdrop-blur-xl">
       <div className="mx-auto flex max-w-6xl items-center gap-3 px-4 py-3">
         <span className="text-sm"><strong>{count}</strong> item{count === 1 ? "" : "s"} from {cart.storeName}</span>
         <span className="ml-auto font-bold tabular-nums">{formatMoney(subtotalMinor, "USD")}</span>
