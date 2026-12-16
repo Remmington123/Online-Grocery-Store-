@@ -17,7 +17,8 @@
     "build": "npm run build:shared && npm run build -w @groceryy/api && npm run build -w @groceryy/web",
     "typecheck": "npm run build:shared && npm run typecheck --workspaces --if-present",
     "lint": "npm run lint --workspaces --if-present",
-    "test": "npm run build:shared && npm run test --workspaces --if-present"
+    "test": "npm run build:shared && npm run test --workspaces --if-present",
+    "demo": "node scripts/demo-scenario.mjs"
   },
   "devDependencies": {
     "concurrently": "^9.0.0"

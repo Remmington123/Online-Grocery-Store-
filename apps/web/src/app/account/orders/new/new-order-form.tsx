@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { SUBSTITUTION_LABELS, SUBSTITUTION_PREFS, formatMoney, parseMajor, type Quote, type SubstitutionPref } from "@groceryy/shared";
+import { KNOWN_AREAS, KNOWN_SHOPS } from "@/lib/known-shops";
 import { api, type ApiError } from "@/lib/api-client";
 import type { Address } from "../../address-book";
 
@@ -75,12 +76,14 @@ export function NewOrderForm({ service, addresses, prefill }: { service: "ANYWHE
               <h2 className="font-bold sm:col-span-2">1. Which shop?</h2>
               <div>
                 <label className="label" htmlFor="storeName">Shop name</label>
-                <input id="storeName" name="storeName" defaultValue={prefill?.storeName ?? undefined} className="field" placeholder="e.g. Bon Marché, Mbare Musika" required />
+                <input id="storeName" name="storeName" list="known-shops" autoComplete="off" defaultValue={prefill?.storeName ?? undefined} className="field" placeholder="e.g. Bon Marché, Mbare Musika" required />
               </div>
               <div>
                 <label className="label" htmlFor="storeArea">Area or branch</label>
-                <input id="storeArea" name="storeArea" defaultValue={prefill?.storeArea ?? undefined} className="field" placeholder="e.g. Borrowdale Village" required />
+                <input id="storeArea" name="storeArea" list="known-areas" autoComplete="off" defaultValue={prefill?.storeArea ?? undefined} className="field" placeholder="e.g. Borrowdale Village" required />
               </div>
+              <datalist id="known-shops">{KNOWN_SHOPS.map((x) => <option key={x} value={x} />)}</datalist>
+              <datalist id="known-areas">{KNOWN_AREAS.map((x) => <option key={x} value={x} />)}</datalist>
               <p className="text-xs text-stone-500 sm:col-span-2">
                 Shop there often? <Link className="text-emerald-800 underline" href="/account/suggest-store" target="_blank">Suggest it for the platform</Link>. This order goes ahead either way.
               </p>

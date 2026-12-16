@@ -50,6 +50,10 @@ The original clickable prototype has its own launcher: `prototype/launch-prototy
 
 Demo users are never created when `NODE_ENV=production`. Change the admin password before anything is deployed.
 
+### Demo story
+
+With Groceryy running, `npm run demo` sets up a story so every demo account has something to do: a delivered order to rate, a swap to approve, a payment for the admin to check, an order waiting for a shopper, a list being shopped, a pickup for the driver, new and packing orders for the merchant (two stores: switch at the top of the merchant page), an open support ticket, a goodwill credit and a cash-out awaiting approval, and a store suggestion. Run it on a freshly seeded database. The seed also adds eight demo stores (made-up names) in Harare and Bulawayo.
+
 ## How access control works
 
 * Every API route requires a session unless marked `@Public()`; `@Roles(...)` narrows it. Deny by default.

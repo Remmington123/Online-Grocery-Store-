@@ -99,9 +99,15 @@ async function main() {
     for (const [name, p, roles] of demo) {
       const u = await upsertUser(name, normaliseZwPhone(p)!, demoPassword, roles);
       if (roles.includes("shopper")) await prisma.staffProfile.updateMany({ where: { userId: u.id, maxFloatMinor: 0 }, data: { maxFloatMinor: DEMO_FLOAT_CAP } });
+      // Demo staff work in Harare (home zone = the demo customer's zone), so city-aware suggestions work.
+      if (roles.includes("shopper") || roles.includes("driver")) {
+        const home = await prisma.zone.findFirst({ where: { city: "Harare", suburbs: { has: "Borrowdale" } } });
+        await prisma.staffProfile.updateMany({ where: { userId: u.id, homeZoneId: null }, data: { homeZoneId: home?.id ?? null } });
+      }
     }
     console.log(`Demo accounts 0770000010-15 ready (password: ${demoPassword}) — development only`);
     await seedDemoStore();
+    await seedDemoStores();
   }
 }
 
@@ -135,6 +141,95 @@ async function seedDemoStore() {
     ],
   });
   console.log("Demo store ready: /shop/demo-fresh-mart");
+}
+
+type DemoProduct = [category: string, name: string, priceMinor: number, brand?: string, size?: string, stockQty?: number];
+/** More demo stores (made-up names) so browsing and search have something to show. Development only. */
+const DEMO_STORES: { name: string; city: string; suburb: string; address: string; description: string; hours: string; merchant?: boolean; products: DemoProduct[] }[] = [
+  {
+    name: "Avondale Butchery & Deli", city: "Harare", suburb: "Avondale", address: "5 King George Road", hours: "Mon–Sat 7:30–18:00", merchant: true,
+    description: "Fresh meat, chicken, boerewors and deli goods (demo store).",
+    products: [
+      ["Meat & fish", "Beef stewing steak", 750, undefined, "1 kg", 30], ["Meat & fish", "Whole chicken", 650, "Irvine's", "1.5 kg", 25],
+      ["Meat & fish", "Boerewors", 800, undefined, "1 kg", 20], ["Meat & fish", "Pork chops", 700, undefined, "1 kg", 15],
+      ["Meat & fish", "Kapenta", 300, undefined, "500 g", 40], ["Dairy & eggs", "Cheddar cheese", 550, "Dairibord", "500 g", 12],
+      ["Bakery", "Brown bread", 110, undefined, "Loaf", 20],
+    ],
+  },
+  {
+    name: "Mbare Fresh Produce", city: "Harare", suburb: "CBD", address: "Stand 14, Harare Street", hours: "Daily 6:00–17:00",
+    description: "Farm-fresh fruit and vegetables at market prices (demo store).",
+    products: [
+      ["Fruit & veg", "Tomatoes", 120, undefined, "1 kg", 80], ["Fruit & veg", "Onions", 130, undefined, "1 kg", 60],
+      ["Fruit & veg", "Covo (rape)", 50, undefined, "Bundle", 100], ["Fruit & veg", "Oranges", 200, undefined, "Pocket", 30],
+      ["Fruit & veg", "Avocados", 100, undefined, "4 pack", 40], ["Fruit & veg", "Sweet potatoes", 250, undefined, "2 kg", 25],
+      ["Fruit & veg", "Butternut", 150, undefined, "Each", 35], ["Fruit & veg", "Green mealies", 100, undefined, "4 cobs", 50],
+    ],
+  },
+  {
+    name: "Highlands Bakery", city: "Harare", suburb: "Highlands", address: "88 Enterprise Road", hours: "Mon–Sun 7:00–17:00",
+    description: "Bread, cakes and pastries baked every morning (demo store).",
+    products: [
+      ["Bakery", "White bread", 100, undefined, "Loaf", 40], ["Bakery", "Brown bread", 110, undefined, "Loaf", 30],
+      ["Bakery", "Buns", 150, undefined, "6 pack", 25], ["Bakery", "Chocolate cake", 1200, undefined, "Whole", 5],
+      ["Bakery", "Scones", 250, undefined, "6 pack", 15], ["Drinks", "Fresh orange juice", 350, undefined, "1 L", 12],
+    ],
+  },
+  {
+    name: "Eastlea Wholesale", city: "Harare", suburb: "Eastlea", address: "21 Samora Machel Avenue East", hours: "Mon–Sat 8:00–17:30",
+    description: "Bulk groceries and household goods at wholesale prices (demo store).",
+    products: [
+      ["Pantry", "Roller meal", 1000, "Gold Leaf", "20 kg"], ["Pantry", "Cooking oil", 900, "Pure Drop", "5 L"],
+      ["Pantry", "Rice", 650, "Tastic", "5 kg"], ["Pantry", "Sugar", 500, "Hullets", "5 kg"],
+      ["Pantry", "Flour", 450, "Pie", "5 kg"], ["Household", "Washing powder", 700, "Surf", "2 kg"],
+      ["Household", "Toilet paper", 400, undefined, "9 rolls"], ["Drinks", "Mazoe orange crush", 400, undefined, "2 L"],
+    ],
+  },
+  {
+    name: "Greendale Corner Shop", city: "Harare", suburb: "Greendale", address: "3 Arcturus Road", hours: "Daily 7:00–20:00",
+    description: "Everyday essentials close to home, open late (demo store).",
+    products: [
+      ["Dairy & eggs", "Fresh milk", 130, "Dairibord", "1 L", 30], ["Dairy & eggs", "Eggs", 250, undefined, "Half dozen", 20],
+      ["Bakery", "White bread", 100, undefined, "Loaf", 20], ["Drinks", "Coca-Cola", 100, undefined, "500 ml", 48],
+      ["Other", "Maputi", 50, undefined, "Packet", 60], ["Personal care", "Bath soap", 80, "Lifebuoy", "Bar", 40],
+    ],
+  },
+  {
+    name: "Famona Family Grocer", city: "Bulawayo", suburb: "Famona", address: "10 Leander Avenue", hours: "Mon–Sat 8:00–18:00",
+    description: "Groceries for the whole family in Famona (demo store).",
+    products: [
+      ["Pantry", "Roller meal", 550, "Gold Leaf", "10 kg"], ["Fruit & veg", "Tomatoes", 140, undefined, "1 kg"],
+      ["Dairy & eggs", "Fresh milk", 130, "Dairibord", "1 L"], ["Bakery", "White bread", 100, undefined, "Loaf"],
+    ],
+  },
+  {
+    name: "Hillside Fresh Market", city: "Bulawayo", suburb: "Hillside", address: "4 Cecil Avenue", hours: "Daily 7:00–18:00",
+    description: "Fresh fruit, vegetables and meat in Hillside (demo store).",
+    products: [
+      ["Fruit & veg", "Onions", 130, undefined, "1 kg"], ["Meat & fish", "Whole chicken", 650, undefined, "1.5 kg"],
+      ["Fruit & veg", "Bananas", 120, undefined, "1 kg"],
+    ],
+  },
+];
+
+async function seedDemoStores() {
+  const merchant = await prisma.user.findUniqueOrThrow({ where: { phone: normaliseZwPhone("0770000011")! } });
+  for (const d of DEMO_STORES) {
+    const slug = d.name.toLowerCase().replace(/&/g, "and").replace(/[^a-z0-9]+/g, "-").replace(/(^-|-$)/g, "");
+    if (await prisma.store.count({ where: { slug } })) continue;
+    const zones = await prisma.zone.findMany({ where: { city: d.city } });
+    const zone = zones.find((z) => z.suburbs.includes(d.suburb));
+    const store = await prisma.store.create({
+      data: {
+        name: d.name, slug, description: d.description, address: d.address, suburb: d.suburb, city: d.city, zoneId: zone?.id,
+        hours: d.hours, status: "ACTIVE", ...(d.merchant ? { members: { create: { userId: merchant.id } } } : {}),
+      },
+    });
+    await prisma.product.createMany({
+      data: d.products.map(([category, name, priceMinor, brand, size, stockQty]) => ({ storeId: store.id, category, name, priceMinor, brand, size, stockQty })),
+    });
+  }
+  console.log(`Demo stores ready (${DEMO_STORES.length + 1} in total)`);
 }
 
 /** Demo shoppers may carry up to $200 of company money at once. Real staff start at 0 until an admin sets a limit. */

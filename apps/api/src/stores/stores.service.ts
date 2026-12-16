@@ -29,7 +29,17 @@ export class StoresService {
         status: "ACTIVE",
         cityRef: { active: true },
         ...(city ? { city: { equals: city, mode: "insensitive" } } : {}),
-        ...(search ? { name: { contains: search, mode: "insensitive" } } : {}),
+        // Search matches the store's name, suburb, description, or a product it sells.
+        ...(search
+          ? {
+              OR: [
+                { name: { contains: search, mode: "insensitive" } },
+                { suburb: { contains: search, mode: "insensitive" } },
+                { description: { contains: search, mode: "insensitive" } },
+                { products: { some: { active: true, OR: [{ name: { contains: search, mode: "insensitive" } }, { brand: { contains: search, mode: "insensitive" } }] } } },
+              ],
+            }
+          : {}),
       },
       orderBy: { name: "asc" },
       select: { ...publicStore, _count: { select: { products: { where: { active: true } } } } },
