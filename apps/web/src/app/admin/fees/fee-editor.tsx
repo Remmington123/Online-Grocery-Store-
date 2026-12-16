@@ -15,7 +15,7 @@ export type AdminFeeRule = {
   maxMinor: number | null;
   currency: Currency;
   active: boolean;
-  zone?: { name: string } | null;
+  zone?: { name: string; city?: string } | null;
   setBy?: { name: string } | null;
   updatedAt?: string;
 };
@@ -35,7 +35,7 @@ export function describe(r: AdminFeeRule): string {
   return main + min + max;
 }
 
-export function FeeEditor({ initial, zones }: { initial: AdminFeeRule[]; zones: { id: string; name: string }[] }) {
+export function FeeEditor({ initial, zones }: { initial: AdminFeeRule[]; zones: { id: string; name: string; city: string }[] }) {
   const [rules, setRules] = useState(initial);
   const [editing, setEditing] = useState<AdminFeeRule | "new" | null>(null);
 
@@ -68,7 +68,7 @@ export function FeeEditor({ initial, zones }: { initial: AdminFeeRule[]; zones: 
           {rules.map((r) => (
             <tr key={r.id} className={r.active ? "" : "text-stone-400"}>
               <td className="font-medium">{FEE_TYPE_LABELS[r.feeType]}</td>
-              <td>{SERVICE_LABELS[r.service]}{r.zone ? ` · ${r.zone.name}` : ""} · {r.currency}</td>
+              <td>{SERVICE_LABELS[r.service]}{r.zone ? ` · ${r.zone.city ? `${r.zone.city} ` : ""}${r.zone.name}` : ""} · {r.currency}</td>
               <td className="tabular-nums">{describe(r)}</td>
               <td>{r.active ? <span className="pill bg-emerald-100 text-emerald-900">Active</span> : <span className="pill bg-stone-100">Off</span>}</td>
               <td className="whitespace-nowrap text-right">
@@ -82,7 +82,7 @@ export function FeeEditor({ initial, zones }: { initial: AdminFeeRule[]; zones: 
   );
 }
 
-function RuleForm({ rule, zones, onDone, onCancel }: { rule: AdminFeeRule | null; zones: { id: string; name: string }[]; onDone: () => void; onCancel: () => void }) {
+function RuleForm({ rule, zones, onDone, onCancel }: { rule: AdminFeeRule | null; zones: { id: string; name: string; city: string }[]; onDone: () => void; onCancel: () => void }) {
   const [calc, setCalc] = useState<FeeCalc>(rule?.calc ?? "FLAT");
   const [error, setError] = useState<string | null>(null);
   const [pending, setPending] = useState(false);
@@ -149,7 +149,7 @@ function RuleForm({ rule, zones, onDone, onCancel }: { rule: AdminFeeRule | null
         <label className="label" htmlFor="zoneId">Zone</label>
         <select id="zoneId" name="zoneId" className="field" defaultValue={rule?.zoneId ?? ""}>
           <option value="">Every zone</option>
-          {zones.map((z) => <option key={z.id} value={z.id}>{z.name}</option>)}
+          {zones.map((z) => <option key={z.id} value={z.id}>{z.city} · {z.name}</option>)}
         </select>
       </div>
       <div>

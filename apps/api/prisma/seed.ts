@@ -1,5 +1,6 @@
 /**
- * Seeds reference data: roles, Harare delivery zones, starter fee rules, an FX rate and the
+ * Seeds reference data: roles, Zimbabwe's cities (Harare live, the rest switched off), Harare
+ * delivery zones, starter zones for Bulawayo, fee rules, an FX rate and the
  * first admin. Safe to run repeatedly. Demo staff accounts are created only outside production.
  */
 import { PrismaPg } from "@prisma/adapter-pg";
@@ -15,8 +16,27 @@ const ZONES = [
   { name: "Zone C", suburbs: ["Glen Lorne", "Greystone Park", "Mandara", "Waterfalls", "Borrowdale Brooke", "Ruwa", "Westgate"] },
 ];
 
+/**
+ * Cities Groceryy can grow into. Only Harare starts live; an admin switches each other city on
+ * (Admin, then Cities) once it has zones, delivery fees and local shoppers and drivers.
+ */
+const CITIES = [
+  "Harare", "Bulawayo", "Chitungwiza", "Mutare", "Gweru", "Epworth", "Kwekwe", "Kadoma", "Masvingo",
+  "Chinhoyi", "Marondera", "Norton", "Bindura", "Ruwa", "Zvishavane", "Victoria Falls", "Hwange", "Kariba", "Beitbridge", "Rusape",
+];
+
+/** Starter zones so Bulawayo can be switched on quickly. Edit them before launch. */
+const BULAWAYO_ZONES = [
+  { name: "Zone A", fee: 300, suburbs: ["CBD", "Suburbs", "Kumalo", "North End", "Parklands", "Hillside", "Malindela", "Barham Green"] },
+  { name: "Zone B", fee: 500, suburbs: ["Burnside", "Famona", "Morningside", "Bradfield", "Killarney", "Paddonhurst", "Sauerstown", "Romney Park", "Lobengula", "Nkulumane"] },
+];
+
 async function main() {
   for (const code of ROLES) await prisma.role.upsert({ where: { code }, create: { code }, update: {} });
+
+  for (const [i, name] of CITIES.entries()) {
+    await prisma.city.upsert({ where: { name }, create: { name, active: name === "Harare", sortOrder: i + 1 }, update: {} });
+  }
 
   const zoneIds: Record<string, string> = {};
   for (const z of ZONES) {
@@ -43,6 +63,15 @@ async function main() {
         rule({ feeType: "DELIVERY", zoneId: zoneIds["Zone C"], calc: "FLAT", value: 700 }),
       ],
     });
+  }
+
+  if ((await prisma.zone.count({ where: { city: "Bulawayo" } })) === 0) {
+    for (const z of BULAWAYO_ZONES) {
+      const zone = await prisma.zone.create({ data: { name: z.name, city: "Bulawayo", suburbs: z.suburbs } });
+      await prisma.feeRule.create({
+        data: { feeType: "DELIVERY", service: "ALL", zoneId: zone.id, calc: "FLAT", value: z.fee, currency: "USD", active: true },
+      });
+    }
   }
 
   if ((await prisma.fxRate.count()) === 0) {

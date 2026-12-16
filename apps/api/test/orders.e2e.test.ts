@@ -538,6 +538,78 @@ describe("ratings, availability and reports", () => {
   });
 });
 
+describe("nationwide: cities go live one at a time", () => {
+  let bulawayoAddress = "";
+
+  it("only live cities are offered; an address in a city that isn't live gets no zone and can't be ordered to", async () => {
+    const live = ok(await call("GET", "/pricing/cities", "")) as { name: string; suburbs: string[] }[];
+    expect(live.map((c) => c.name)).toContain("Harare");
+    expect(live.map((c) => c.name)).not.toContain("Bulawayo");
+    expect(live.find((c) => c.name === "Harare")!.suburbs).toContain("Borrowdale");
+
+    const a = ok(await call("POST", "/me/addresses", customer, { label: "Byo", recipientName: "Demo", recipientPhone: "0770000010", line1: "3 Fife St", suburb: "famona", city: "bulawayo" }), 201);
+    bulawayoAddress = a.id;
+    expect(a.city).toBe("Bulawayo"); // official spelling
+    expect(a.zoneId).toBeNull();
+    const r = await call("POST", "/orders", customer, { service: "DELIVER", pickupName: "Shop", pickupAddress: "Main St", packageDesc: "Bag", addressId: a.id });
+    expect(r.status).toBe(400);
+    expect(JSON.stringify(r.body)).toContain("Bulawayo");
+    expect(ok(await call("POST", "/pricing/quote", "", { service: "DELIVER", suburb: "Famona", city: "Bulawayo", goodsMinor: 0 })).delivers).toBe(false);
+  });
+
+  it("admins manage cities; a city can't go live without zones and delivery fees", async () => {
+    expect((await call("GET", "/admin/pricing/cities", support)).status).toBe(403);
+    const all = ok(await call("GET", "/admin/pricing/cities", admin)) as { name: string; active: boolean; launchProblems: string[] }[];
+    expect(all.find((c) => c.name === "Mutare")!.launchProblems.length).toBeGreaterThan(0);
+    const mutare = await call("PUT", "/admin/pricing/cities/Mutare", admin, { name: "Mutare", active: true });
+    expect(mutare.status).toBe(400);
+    expect(JSON.stringify(mutare.body)).toContain("no active delivery zones");
+
+    const name = "Testtown " + Date.now().toString(36).replace(/\d/g, "x");
+    ok(await call("POST", "/admin/pricing/cities", admin, { name }), 201);
+    expect((await call("POST", "/admin/pricing/cities", admin, { name: name.toUpperCase() })).status).toBe(400); // duplicate, any case
+    expect((await call("POST", "/admin/pricing/cities", admin, { name: "Liveville", active: true })).status).toBe(400); // must start off
+    expect((await call("POST", "/admin/pricing/zones", admin, { name: "Zone A", city: "Atlantis", suburbs: ["Reef"], active: true })).status).toBe(400);
+  });
+
+  it("switching Bulawayo on makes its addresses, quotes and stores work, but only within Bulawayo", async () => {
+    ok(await call("PUT", "/admin/pricing/cities/Bulawayo", admin, { name: "Bulawayo", active: true, sortOrder: 2 }));
+    expect((ok(await call("GET", "/pricing/cities", "")) as { name: string }[]).map((c) => c.name)).toContain("Bulawayo");
+    expect(ok(await call("POST", "/pricing/quote", "", { service: "DELIVER", suburb: "Famona", city: "Bulawayo", goodsMinor: 0 })).delivers).toBe(true);
+    const a = ok(await call("PUT", `/me/addresses/${bulawayoAddress}`, customer, { label: "Byo", recipientName: "Demo", recipientPhone: "0770000010", line1: "3 Fife St", suburb: "Famona", city: "Bulawayo" }));
+    expect(a.zoneId).not.toBeNull();
+
+    // A Bulawayo store shows up for Bulawayo only.
+    const store = ok(await call("POST", "/admin/stores", admin, { name: "Byo Test Grocer " + Date.now(), address: "1 Main St", suburb: "Suburbs", city: "Bulawayo", status: "ACTIVE" }), 201);
+    expect(store.city).toBe("Bulawayo");
+    const product = ok(await call("POST", `/merchant/stores/${store.id}/products`, admin, { name: "Sugar", category: "Pantry", priceMinor: 250 }), 201);
+    const inByo = ok(await call("GET", "/stores?city=Bulawayo", "")) as { id: string; city: string }[];
+    expect(inByo.map((s) => s.id)).toContain(store.id);
+    expect(inByo.every((s) => s.city === "Bulawayo")).toBe(true);
+    expect((ok(await call("GET", "/stores?city=Harare", "")) as { id: string }[]).map((s) => s.id)).not.toContain(store.id);
+
+    // It won't deliver to the customer's Harare address, but will to the Bulawayo one.
+    const items = [{ productId: product.id, qty: 4 }];
+    const wrongCity = await call("POST", "/orders", customer, { service: "ONLINE", storeId: store.id, addressId, items });
+    expect(wrongCity.status).toBe(400);
+    expect(JSON.stringify(wrongCity.body)).toContain("delivers in Bulawayo only");
+    const placed = ok(await call("POST", "/orders", customer, { service: "ONLINE", storeId: store.id, addressId: bulawayoAddress, items }), 201);
+    ok(await call("POST", `/orders/${placed.id}/cancel`, customer, { reason: "test" }));
+
+    // Admin lists filter by city.
+    const byoOrders = ok(await call("GET", "/admin/orders?city=Bulawayo", admin)) as { id: string }[];
+    expect(byoOrders.map((o) => o.id)).toContain(placed.id);
+    expect((ok(await call("GET", "/admin/orders?city=Harare", admin)) as { id: string }[]).map((o) => o.id)).not.toContain(placed.id);
+    expect(ok(await call("GET", "/admin/reports?city=Bulawayo", admin)).city).toBe("Bulawayo");
+
+    // Switching the city off stops new orders there.
+    ok(await call("PUT", "/admin/pricing/cities/Bulawayo", admin, { name: "Bulawayo", active: false, sortOrder: 2 }));
+    expect((await call("POST", "/orders", customer, { service: "ONLINE", storeId: store.id, addressId: bulawayoAddress, items })).status).toBe(400);
+    expect((ok(await call("GET", "/stores?city=Bulawayo", "")) as unknown[]).length).toBe(0);
+    await call("DELETE", `/me/addresses/${bulawayoAddress}`, customer);
+  });
+});
+
 describe("money dashboard", () => {
   it("is admin-only and the ledger always balances", async () => {
     expect((await call("GET", "/admin/money", support)).status).toBe(403);

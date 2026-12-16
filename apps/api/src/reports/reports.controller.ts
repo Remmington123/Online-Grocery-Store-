@@ -2,6 +2,7 @@ import { BadRequestException, Controller, Get, Query, Res } from "@nestjs/common
 import type { Response } from "express";
 import { Roles } from "../auth/decorators";
 import { PrismaService } from "../prisma/prisma.service";
+import { Prisma } from "../generated/prisma/client";
 
 const DAY = 86_400_000;
 
@@ -32,26 +33,32 @@ export class ReportsController {
   constructor(private readonly prisma: PrismaService) {}
 
   @Get()
-  async summary(@Query("from") from?: string, @Query("to") to?: string) {
+  async summary(@Query("from") from?: string, @Query("to") to?: string, @Query("city") city?: string) {
     const { start, end } = range(from, to);
-    const where = { createdAt: { gte: start, lte: end } };
+    const zoneIds = await this.cityZones(city);
+    const inCity = zoneIds ? { zoneId: { in: zoneIds } } : {};
+    const where = { createdAt: { gte: start, lte: end }, ...inCity };
+    // With a city chosen, money counts only postings tied to that city's orders (goodwill credit given
+    // on a support ticket without an order isn't tied to a city).
+    const cityOrderIds = zoneIds ? (await this.prisma.order.findMany({ where: inCity, select: { id: true } })).map((o) => o.id) : null;
+    const zoneSql = zoneIds ? (zoneIds.length ? Prisma.sql`AND zone_id IN (${Prisma.join(zoneIds.map((z) => Prisma.sql`${z}::uuid`))})` : Prisma.sql`AND false`) : Prisma.empty;
     const [byService, byStatus, delivered, lines, ratings, topStores, daily] = await Promise.all([
       this.prisma.order.groupBy({ by: ["service"], where, _count: true, _sum: { totalMinor: true } }),
       this.prisma.order.groupBy({ by: ["status"], where, _count: true }),
       this.prisma.order.aggregate({ where: { ...where, status: "DELIVERED" }, _count: true, _sum: { goodsMinor: true, actualGoodsMinor: true, feesMinor: true, creditedMinor: true } }),
       this.prisma.ledgerEntry.groupBy({
         by: ["accountId"],
-        where: { transaction: { createdAt: { gte: start, lte: end } }, account: { code: { in: ["revenue:fees:USD", "revenue:commission:USD", "expense:goodwill:USD"] } } },
+        where: { transaction: { createdAt: { gte: start, lte: end }, ...(cityOrderIds ? { orderId: { in: cityOrderIds } } : {}) }, account: { code: { in: ["revenue:fees:USD", "revenue:commission:USD", "expense:goodwill:USD"] } } },
         _sum: { amountMinor: true },
       }),
-      this.prisma.rating.groupBy({ by: ["target"], where, _avg: { stars: true }, _count: true }),
+      this.prisma.rating.groupBy({ by: ["target"], where: { createdAt: where.createdAt, ...(zoneIds ? { order: inCity } : {}) }, _avg: { stars: true }, _count: true }),
       this.prisma.order.groupBy({ by: ["storeId"], where: { ...where, service: "ONLINE", status: "DELIVERED" }, _count: true, _sum: { actualGoodsMinor: true }, orderBy: { _sum: { actualGoodsMinor: "desc" } }, take: 10 }),
       this.prisma.$queryRaw<{ day: string; orders: bigint; delivered: bigint; total: bigint | null }[]>`
         SELECT to_char(created_at AT TIME ZONE 'Africa/Harare', 'YYYY-MM-DD') AS day,
                count(*) AS orders,
                count(*) FILTER (WHERE status = 'DELIVERED') AS delivered,
                sum(total_minor) FILTER (WHERE status <> 'CANCELLED' AND status <> 'AWAITING_PAYMENT') AS total
-        FROM orders WHERE created_at >= ${start} AND created_at <= ${end}
+        FROM orders WHERE created_at >= ${start} AND created_at <= ${end} ${zoneSql}
         GROUP BY 1 ORDER BY 1`,
     ]);
     const accounts = await this.prisma.ledgerAccount.findMany({ where: { id: { in: lines.map((l) => l.accountId) } } });
@@ -61,7 +68,7 @@ export class ReportsController {
     };
     const stores = await this.prisma.store.findMany({ where: { id: { in: topStores.map((t) => t.storeId!).filter(Boolean) } }, select: { id: true, name: true } });
     return {
-      from: start, to: end, currency: "USD",
+      from: start, to: end, currency: "USD", city: city ?? null,
       byService: byService.map((s) => ({ service: s.service, orders: s._count, totalMinor: s._sum.totalMinor ?? 0 })),
       byStatus: byStatus.map((s) => ({ status: s.status, orders: s._count })),
       delivered: {
@@ -79,10 +86,11 @@ export class ReportsController {
   }
 
   @Get("orders.csv")
-  async ordersCsv(@Res() res: Response, @Query("from") from?: string, @Query("to") to?: string) {
+  async ordersCsv(@Res() res: Response, @Query("from") from?: string, @Query("to") to?: string, @Query("city") city?: string) {
     const { start, end } = range(from, to);
+    const zoneIds = await this.cityZones(city);
     const orders = await this.prisma.order.findMany({
-      where: { createdAt: { gte: start, lte: end } },
+      where: { createdAt: { gte: start, lte: end }, ...(zoneIds ? { zoneId: { in: zoneIds } } : {}) },
       orderBy: { createdAt: "asc" },
       include: { customer: { select: { name: true, phone: true } }, store: { select: { name: true } }, shopper: { select: { name: true } }, driver: { select: { name: true } } },
       take: 50_000,
@@ -112,6 +120,12 @@ export class ReportsController {
       rows.push([e.transaction.createdAt, e.transaction.idemKey, e.transaction.type, e.transaction.memo, e.transaction.orderId ?? "", e.account.code, e.amountMinor > 0 ? money(e.amountMinor) : "", e.amountMinor < 0 ? money(-e.amountMinor) : ""]);
     }
     this.send(res, `groceryy-ledger-${from ?? "last30"}-${to ?? "today"}.csv`, csv(rows));
+  }
+
+  /** Zone ids for a city filter, or null for every city. */
+  private async cityZones(city?: string) {
+    if (!city) return null;
+    return (await this.prisma.zone.findMany({ where: { city }, select: { id: true } })).map((z) => z.id);
   }
 
   private send(res: Response, filename: string, body: string) {

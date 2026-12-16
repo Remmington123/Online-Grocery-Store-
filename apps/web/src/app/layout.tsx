@@ -6,7 +6,7 @@ const geistSans = Geist({ variable: "--font-geist-sans", subsets: ["latin"] });
 
 export const metadata: Metadata = {
   title: { default: "Groceryy", template: "%s · Groceryy" },
-  description: "Groceries from any shop in Harare, shopped and delivered to your door.",
+  description: "Groceries from any shop in your town, shopped and delivered to your door, across Zimbabwe.",
 };
 
 export default function RootLayout({ children }: LayoutProps<"/">) {

@@ -113,11 +113,14 @@ export class OrdersService {
   }
 
   async create(user: AuthUser, input: CreateInput) {
-    const address = await this.prisma.address.findFirst({ where: { id: input.addressId, userId: user.id }, include: { zone: true } });
+    const address = await this.prisma.address.findFirst({ where: { id: input.addressId, userId: user.id }, include: { zone: { include: { cityRef: true } } } });
     if (!address) throw new BadRequestException("Choose one of your saved addresses");
-    if (!address.zoneId || !address.zone?.active) throw new BadRequestException(`We don't deliver to ${address.suburb} yet.`);
+    if (!address.zoneId || !address.zone?.active || !address.zone.cityRef.active)
+      throw new BadRequestException(`We don't deliver to ${address.suburb}, ${address.city} yet.`);
 
     const cart = input.service === "ONLINE" ? await this.priceCart(input) : null;
+    if (cart && cart.store.city !== address.zone.city)
+      throw new BadRequestException(`${cart.store.name} delivers in ${cart.store.city} only. Choose an address in ${cart.store.city}.`);
     const goodsMinor = input.service === "ANYWHERE" ? input.budgetMinor : cart ? cart.goodsMinor : 0;
     const q = await this.pricing.quote({ service: input.service, zoneId: address.zoneId, currency: "USD", goodsMinor, priority: input.priority });
     if (q.belowMinimum) throw new BadRequestException(`The minimum ${cart ? "order" : "budget"} is ${formatMoney(q.minimumOrderMinor, "USD")}.`);
@@ -489,9 +492,10 @@ export class OrdersService {
     return this.load(orderId);
   }
 
-  listAll(status?: string) {
+  async listAll(status?: string, city?: string) {
+    const zoneIds = city ? (await this.prisma.zone.findMany({ where: { city }, select: { id: true } })).map((z) => z.id) : null;
     return this.prisma.order.findMany({
-      where: status ? { status: status as OrderStatus } : undefined,
+      where: { ...(status ? { status: status as OrderStatus } : {}), ...(zoneIds ? { zoneId: { in: zoneIds } } : {}) },
       orderBy: { createdAt: "desc" },
       take: 200,
       include: {

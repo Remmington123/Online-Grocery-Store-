@@ -1,17 +1,23 @@
 "use client";
 
+import { useState } from "react";
 import { STORE_STATUSES } from "@groceryy/shared";
 import { api } from "@/lib/api-client";
 import { useSubmit } from "@/lib/use-submit";
 
 export type AdminStore = {
-  id: string; name: string; slug: string; description: string | null; address: string; suburb: string; phone: string | null; hours: string | null;
+  id: string; name: string; slug: string; description: string | null; address: string; suburb: string; city: string; phone: string | null; hours: string | null;
   status: "PENDING" | "ACTIVE" | "SUSPENDED"; commissionBp: number;
 };
 
 /** Create (no store) or edit a store. Commission is entered as a percentage. */
-export function StoreForm({ store, suburbs }: { store?: AdminStore; suburbs: string[] }) {
+/** Every city (live or not) with the suburbs of its zones: stores can be signed up before a city launches. */
+export type CityOption = { name: string; active: boolean; suburbs: string[] };
+
+export function StoreForm({ store, cities }: { store?: AdminStore; cities: CityOption[] }) {
   const { pending, error, run, router } = useSubmit();
+  const [city, setCity] = useState(store?.city ?? cities.find((c) => c.active)?.name ?? "Harare");
+  const suburbs = cities.find((c) => c.name === city)?.suburbs ?? [];
   return (
     <form
       className="grid gap-3 sm:grid-cols-2"
@@ -21,7 +27,7 @@ export function StoreForm({ store, suburbs }: { store?: AdminStore; suburbs: str
         const s = (k: string) => String(fd.get(k) ?? "").trim() || undefined;
         const pct = s("commission");
         const body = {
-          name: s("name"), description: s("description"), address: s("address"), suburb: s("suburb"), phone: s("phone"), hours: s("hours"),
+          name: s("name"), description: s("description"), address: s("address"), suburb: s("suburb"), city, phone: s("phone"), hours: s("hours"),
           status: s("status"), commissionBp: pct === undefined ? undefined : Math.round(Number(pct) * 100),
         };
         void run(
@@ -32,6 +38,12 @@ export function StoreForm({ store, suburbs }: { store?: AdminStore; suburbs: str
     >
       <div><label className="label">Store name</label><input name="name" className="field" defaultValue={store?.name} required maxLength={120} /></div>
       <div><label className="label">Phone</label><input name="phone" className="field" defaultValue={store?.phone ?? ""} maxLength={30} /></div>
+      <div>
+        <label className="label">City or town</label>
+        <select className="field" value={city} onChange={(e) => setCity(e.target.value)}>
+          {cities.map((c) => <option key={c.name} value={c.name}>{c.name}{c.active ? "" : " (not live yet)"}</option>)}
+        </select>
+      </div>
       <div><label className="label">Street address</label><input name="address" className="field" defaultValue={store?.address} required maxLength={200} /></div>
       <div>
         <label className="label">Suburb</label>

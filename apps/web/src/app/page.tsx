@@ -1,12 +1,12 @@
 import Link from "next/link";
 import { homeFor } from "@groceryy/shared";
 import { Logo } from "@/components/logo";
-import { getMe } from "@/lib/api-server";
+import { apiGet, getMe } from "@/lib/api-server";
 
 const SERVICES = [
   {
     title: "Shop Anywhere",
-    body: "Name any supermarket, market or shop in Harare, add your list and budget. A vetted personal shopper buys it and we deliver.",
+    body: "Name any supermarket, market or shop in your town, add your list and budget. A vetted personal shopper buys it and we deliver.",
     tag: "Launching first",
   },
   {
@@ -22,7 +22,8 @@ const SERVICES = [
 ];
 
 export default async function Landing() {
-  const me = await getMe();
+  const [me, cities] = await Promise.all([getMe(), apiGet<{ name: string }[]>("/pricing/cities")]);
+  const live = cities.ok ? cities.data.map((c) => c.name) : [];
   return (
     <>
       <header className="bg-emerald-800">
@@ -46,9 +47,14 @@ export default async function Landing() {
             Any shop. Your list. <span className="text-amber-300">Delivered.</span>
           </h1>
           <p className="mt-4 max-w-xl text-lg text-emerald-100">
-            Groceryy connects you with trusted personal shoppers and delivery partners across Harare. Pay with
+            Groceryy connects you with trusted personal shoppers and delivery partners across Zimbabwe. Pay with
             EcoCash, card or cash, and follow every step.
           </p>
+          {live.length > 0 && (
+            <p className="mt-3 text-sm text-emerald-100">
+              Now delivering in <span className="font-semibold text-white">{live.join(" · ")}</span>. More towns coming soon.
+            </p>
+          )}
         </section>
       </header>
       <main className="mx-auto w-full max-w-6xl flex-1 px-4 py-10">
@@ -66,7 +72,7 @@ export default async function Landing() {
           vetting. Create a normal account first and our team will set up your access.
         </div>
       </main>
-      <footer className="border-t border-stone-200 py-6 text-center text-sm text-stone-500">Groceryy · Harare</footer>
+      <footer className="border-t border-stone-200 py-6 text-center text-sm text-stone-500">Groceryy · Zimbabwe</footer>
     </>
   );
 }

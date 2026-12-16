@@ -32,6 +32,7 @@ export const storeSchema = z.object({
   description: optText(400),
   address: text(200),
   suburb: text(80),
+  city: text(80).default("Harare"),
   phone: optText(30),
   hours: optText(120),
   /** Leave empty to use the Store commission fee rule. */

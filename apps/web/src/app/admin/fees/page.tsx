@@ -11,7 +11,7 @@ export default async function FeesPage() {
   const me = await requireRole(["admin"], "/admin/fees");
   const [rules, zones] = await Promise.all([
     apiGet<AdminFeeRule[]>("/admin/pricing/fee-rules"),
-    apiGet<{ id: string; name: string; suburbs: string[] }[]>("/admin/pricing/zones"),
+    apiGet<{ id: string; name: string; city: string; suburbs: string[] }[]>("/admin/pricing/zones"),
   ]);
   const zs = zones.ok ? zones.data : [];
   return (
@@ -23,7 +23,7 @@ export default async function FeesPage() {
       </p>
       <div className="mt-5 grid gap-6 xl:grid-cols-[1fr_360px]">
         <FeeEditor initial={rules.ok ? rules.data : []} zones={zs} />
-        <QuotePreview suburbs={zs.flatMap((z) => z.suburbs).sort()} />
+        <QuotePreview zones={zs} />
       </div>
     </PortalShell>
   );

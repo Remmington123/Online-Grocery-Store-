@@ -5,7 +5,7 @@ import { api, errorMessage } from "@/lib/api-client";
 
 export type Zone = { id: string; name: string; city: string; suburbs: string[]; active: boolean };
 
-export function ZonesEditor({ initial }: { initial: Zone[] }) {
+export function ZonesEditor({ initial, cities }: { initial: Zone[]; cities: string[] }) {
   const [zones, setZones] = useState(initial);
   const [error, setError] = useState<string | null>(null);
 
@@ -31,9 +31,10 @@ export function ZonesEditor({ initial }: { initial: Zone[] }) {
   return (
     <div className="mt-5 space-y-4">
       {error && <p className="error-box">{error}</p>}
-      {[...zones, null].map((z) => (
+      {[...zones, null].map((z, i, all) => (
+        <div key={z?.id ?? "new"}>
+        {(i === 0 || z?.city !== all[i - 1]?.city) && <h3 className="mb-2 mt-4 font-semibold text-stone-700">{z ? z.city : "Add a zone"}</h3>}
         <form
-          key={z?.id ?? "new"}
           className="card grid gap-3 sm:grid-cols-[1fr_1fr_auto]"
           onSubmit={async (e) => {
             e.preventDefault();
@@ -47,7 +48,9 @@ export function ZonesEditor({ initial }: { initial: Zone[] }) {
           </div>
           <div>
             <label className="label">City</label>
-            <input name="city" className="field" defaultValue={z?.city ?? "Harare"} required />
+            <select name="city" className="field" defaultValue={z?.city ?? cities[0] ?? "Harare"} required>
+              {cities.map((c) => <option key={c} value={c}>{c}</option>)}
+            </select>
           </div>
           <label className="flex items-center gap-2 self-end pb-3 text-sm">
             <input type="checkbox" name="active" defaultChecked={z?.active ?? true} className="h-4 w-4 accent-emerald-700" /> Active
@@ -60,6 +63,7 @@ export function ZonesEditor({ initial }: { initial: Zone[] }) {
             <button className={z ? "btn-ghost" : "btn-primary"}>{z ? "Save changes" : "Add zone"}</button>
           </div>
         </form>
+        </div>
       ))}
     </div>
   );

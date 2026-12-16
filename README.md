@@ -105,6 +105,12 @@ CI (`.github/workflows/ci.yml`) runs all of these against a fresh Postgres on ev
 * **Availability and assignment suggestions**: shoppers and drivers say whether they're available. When assigning, the admin list puts the best suggestion first (available, fewest jobs in hand, same zone, well rated). The admin still chooses.
 * **Reports** (`/admin/reports`): orders per day, by service and status, fees, commission, goodwill, ratings and top stores for any date range, with CSV downloads of orders and the ledger. Cells are protected against spreadsheet formula injection.
 
+### Nationwide: one city at a time
+
+* **Cities** (`/admin/zones`, "Cities & zones"): Zimbabwe's main cities and towns are listed, and admins can add more. Only **live** cities take orders; Harare starts live. A city can only go live once it has an active delivery zone and a delivery fee for every zone. Bulawayo comes with starter zones and fees, so it can be switched on as soon as local staff are ready.
+* **Customers** pick their city when saving an address, see only the stores in their city on `/shop`, and can't send a store's order to an address in another city.
+* **Admins** can filter orders and reports by city. Assignment suggestions list staff from another city last (staff belong to a city through their home zone), and the Fees page labels every zone with its city.
+
 ### Waiting on decisions
 
 * **Online payments**: add a Pesepay (or other) adapter in `apps/api/src/payments/providers.ts` once the provider is chosen and its capabilities are confirmed.

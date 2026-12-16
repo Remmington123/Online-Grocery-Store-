@@ -26,18 +26,34 @@ const NEEDS_ACTION: Record<string, string> = {
 
 export default async function AdminOrdersPage({ searchParams }: PageProps<"/admin/orders">) {
   const me = await requireRole(["admin"], "/admin/orders");
-  const status = (await searchParams).status;
-  const filter = typeof status === "string" ? status : "";
-  const r = await apiGet<Row[]>(`/admin/orders${filter ? `?status=${filter}` : ""}`);
+  const sp = await searchParams;
+  const filter = typeof sp.status === "string" ? sp.status : "";
+  const city = typeof sp.city === "string" ? sp.city : "";
+  const qs = new URLSearchParams({ ...(filter ? { status: filter } : {}), ...(city ? { city } : {}) }).toString();
+  const [r, cities] = await Promise.all([apiGet<Row[]>(`/admin/orders${qs ? `?${qs}` : ""}`), apiGet<{ name: string; active: boolean }[]>("/admin/pricing/cities")]);
   const rows = r.ok ? r.data : [];
+  const live = (cities.ok ? cities.data : []).filter((c) => c.active);
+  const withCity = (href: string) => (city ? `${href}${href.includes("?") ? "&" : "?"}city=${encodeURIComponent(city)}` : href);
   return (
     <PortalShell me={me} active="/admin" subnav={ADMIN_NAV}>
       <AutoRefresh seconds={15} />
-      <h1 className="text-2xl font-bold">Orders</h1>
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <h1 className="text-2xl font-bold">Orders</h1>
+        {live.length > 1 && (
+          <form className="flex gap-2" action="/admin/orders">
+            {filter && <input type="hidden" name="status" value={filter} />}
+            <select name="city" defaultValue={city} className="field w-auto py-1.5 text-sm" aria-label="City">
+              <option value="">All cities</option>
+              {live.map((c) => <option key={c.name} value={c.name}>{c.name}</option>)}
+            </select>
+            <button className="btn-ghost py-1.5 text-sm">Show</button>
+          </form>
+        )}
+      </div>
       <div className="mt-3 flex flex-wrap gap-1 text-sm">
-        <Link href="/admin/orders" className={`rounded-full px-3 py-1 ${!filter ? "bg-stone-800 text-white" : "bg-white ring-1 ring-stone-200"}`}>All</Link>
+        <Link href={withCity("/admin/orders")} className={`rounded-full px-3 py-1 ${!filter ? "bg-stone-800 text-white" : "bg-white ring-1 ring-stone-200"}`}>All</Link>
         {ORDER_STATUSES.map((s) => (
-          <Link key={s} href={`/admin/orders?status=${s}`} className={`rounded-full px-3 py-1 ${filter === s ? "bg-stone-800 text-white" : "bg-white ring-1 ring-stone-200"}`}>
+          <Link key={s} href={withCity(`/admin/orders?status=${s}`)} className={`rounded-full px-3 py-1 ${filter === s ? "bg-stone-800 text-white" : "bg-white ring-1 ring-stone-200"}`}>
             {ORDER_STATUS_LABELS[s]}
           </Link>
         ))}
@@ -55,7 +71,7 @@ export default async function AdminOrdersPage({ searchParams }: PageProps<"/admi
                     <p className="text-xs text-stone-500">{SERVICE_LABELS[o.service]} · {when(o.createdAt)}</p>
                   </td>
                   <td>{o.customer.name}<p className="text-xs text-stone-500">{o.customer.phone}</p></td>
-                  <td>{o.pickupName} → {o.dropoff.suburb}</td>
+                  <td>{o.pickupName} → {o.dropoff.suburb}{o.dropoff.city ? `, ${o.dropoff.city}` : ""}</td>
                   <td className="text-xs">{o.shopper && <p>🛒 {o.shopper.name}</p>}{o.driver && <p>🛵 {o.driver.name}</p>}</td>
                   <td className="tabular-nums">{formatMoney(o.totalMinor, o.currency)}</td>
                   <td className="space-y-1">

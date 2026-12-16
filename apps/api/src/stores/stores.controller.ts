@@ -19,8 +19,8 @@ export class PublicStoresController {
 
   @Public()
   @Get()
-  list(@Query("q") q?: string) {
-    return this.stores.listActive(q?.trim().slice(0, 60) || undefined);
+  list(@Query("q") q?: string, @Query("city") city?: string) {
+    return this.stores.listActive(q?.trim().slice(0, 60) || undefined, city?.trim().slice(0, 80) || undefined);
   }
 
   @Public()

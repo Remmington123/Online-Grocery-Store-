@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import { api, errorMessage } from "@/lib/api-client";
+import type { LiveCity } from "@/lib/shop";
 
 export type Address = {
   id: string;
@@ -13,11 +14,13 @@ export type Address = {
   city: string;
   landmark: string | null;
   instructions: string | null;
-  zone: { id: string; name: string } | null;
+  zone: { id: string; name: string; city?: string } | null;
 };
 
-export function AddressBook({ initial, suburbs, defaultName, defaultPhone }: { initial: Address[]; suburbs: string[]; defaultName: string; defaultPhone: string }) {
+export function AddressBook({ initial, cities, defaultName, defaultPhone }: { initial: Address[]; cities: LiveCity[]; defaultName: string; defaultPhone: string }) {
   const [items, setItems] = useState(initial);
+  const [city, setCity] = useState(cities[0]?.name ?? "Harare");
+  const suburbs = cities.find((c) => c.name === city)?.suburbs ?? [];
   const [adding, setAdding] = useState(initial.length === 0);
   const [error, setError] = useState<string | null>(null);
   const [pending, setPending] = useState(false);
@@ -57,7 +60,7 @@ export function AddressBook({ initial, suburbs, defaultName, defaultPhone }: { i
               <p className="font-semibold">{a.label} <span className="font-normal text-stone-500">· {a.recipientName}, {a.recipientPhone}</span></p>
               <p>{a.line1}, {a.suburb}, {a.city}</p>
               {a.landmark && <p className="text-stone-500">Landmark: {a.landmark}</p>}
-              {a.zone ? <span className="pill mt-1 bg-emerald-100 text-emerald-900">{a.zone.name}</span> : <span className="pill mt-1 bg-amber-100 text-amber-900">Outside delivery zones for now</span>}
+              {a.zone ? <span className="pill mt-1 bg-emerald-100 text-emerald-900">{a.zone.city ? `${a.zone.city} · ` : ""}{a.zone.name}</span> : <span className="pill mt-1 bg-amber-100 text-amber-900">We don&apos;t deliver here yet</span>}
             </div>
             <button className="text-red-700 hover:underline" onClick={() => remove(a.id)}>Remove</button>
           </li>
@@ -71,10 +74,19 @@ export function AddressBook({ initial, suburbs, defaultName, defaultPhone }: { i
             <input id="label" name="label" className="field" placeholder="Home, Mum's house…" required />
           </div>
           <div>
+            <label className="label" htmlFor="city">City or town</label>
+            <select id="city" name="city" className="field" value={city} onChange={(e) => setCity(e.target.value)}>
+              {cities.map((c) => <option key={c.name} value={c.name}>{c.name}</option>)}
+            </select>
+          </div>
+          <div>
             <label className="label" htmlFor="suburb">Suburb</label>
             <input id="suburb" name="suburb" className="field" list="suburbs" required />
             <datalist id="suburbs">{suburbs.map((s) => <option key={s} value={s} />)}</datalist>
           </div>
+          <p className="text-xs text-stone-500 sm:col-span-2 sm:self-center">
+            Groceryy is opening across Zimbabwe city by city. Your town isn&apos;t listed yet? We&apos;re not delivering there yet, but it&apos;s coming.
+          </p>
           <div className="sm:col-span-2">
             <label className="label" htmlFor="line1">Street address</label>
             <input id="line1" name="line1" className="field" placeholder="24 Kingsmead Road" required />

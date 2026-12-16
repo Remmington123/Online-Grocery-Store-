@@ -17,12 +17,18 @@ const deliverSchema = z.object({ receivedBy: z.string().trim().min(1, "Who recei
  * Suggest who to assign: available beats offline, fewer jobs in hand beats more, local beats far, and
  * better-rated beats worse. A suggestion only; the admin still chooses.
  */
-function staffScore(s: { availability: string; activeJobs: number; homeZone: { id: string } | null; ratingAvg: number | null; ratingCount: number }, zoneId?: string) {
+function staffScore(
+  s: { availability: string; activeJobs: number; homeZone: { id: string; city: string } | null; ratingAvg: number | null; ratingCount: number },
+  zoneId?: string,
+  city?: string,
+) {
+  // Someone based in another city can't realistically take the job: always list them last.
+  const elsewhere = city && s.homeZone && s.homeZone.city !== city ? -1000 : 0;
   const availability = s.availability === "ONLINE" ? 30 : s.availability === "BUSY" ? 10 : 0;
   const workload = Math.max(0, 20 - s.activeJobs * 7);
   const local = zoneId && s.homeZone?.id === zoneId ? 15 : 0;
   const rating = s.ratingCount >= 3 && s.ratingAvg ? (s.ratingAvg - 3) * 5 : 0;
-  return availability + workload + local + rating;
+  return elsewhere + availability + workload + local + rating;
 }
 
 /** Shape an order for whoever is looking at it. Customers don't see staff phone numbers or internal float details. */
@@ -209,8 +215,8 @@ export class AdminOrdersController {
 
   @Get("orders")
   @Roles("admin", "support")
-  list(@Query("status") status?: string) {
-    return this.orders.listAll(status || undefined);
+  list(@Query("status") status?: string, @Query("city") city?: string) {
+    return this.orders.listAll(status || undefined, city || undefined);
   }
 
   @Get("orders/:id")
@@ -261,7 +267,7 @@ export class AdminOrdersController {
     if (role !== "shopper" && role !== "driver") return [];
     const users = await this.prisma.user.findMany({
       where: { status: "ACTIVE", roles: { some: { active: true, role: { code: role } } } },
-      select: { id: true, name: true, phone: true, staffProfile: { include: { homeZone: { select: { id: true, name: true } } } } },
+      select: { id: true, name: true, phone: true, staffProfile: { include: { homeZone: { select: { id: true, name: true, city: true } } } } },
       orderBy: { name: "asc" },
     });
     const active = ["SHOPPER_ASSIGNED", "SHOPPING", "TOP_UP_REQUIRED", "AWAITING_PICKUP", "OUT_FOR_DELIVERY"] as const;
@@ -279,7 +285,8 @@ export class AdminOrdersController {
         activeJobs: await this.prisma.order.count({ where: { [role === "shopper" ? "shopperId" : "driverId"]: u.id, status: { in: [...active] } } }),
       })),
     );
-    return rows.sort((a, b) => staffScore(b, zone) - staffScore(a, zone));
+    const orderCity = zone ? (await this.prisma.zone.findUnique({ where: { id: zone }, select: { city: true } }))?.city : undefined;
+    return rows.sort((a, b) => staffScore(b, zone, orderCity) - staffScore(a, zone, orderCity));
   }
 
   /** Money dashboard: every figure is derived from the ledger. */

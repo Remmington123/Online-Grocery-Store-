@@ -7,7 +7,8 @@ import { api, errorMessage } from "@/lib/api-client";
 type QuoteResponse = Quote & { zoneName: string | null; delivers: boolean };
 
 /** Shows exactly what a customer would be quoted with the current rules. */
-export function QuotePreview({ suburbs }: { suburbs: string[] }) {
+/** Pick a zone directly, so fees can be checked in a city before it goes live. */
+export function QuotePreview({ zones }: { zones: { id: string; name: string; city: string }[] }) {
   const [q, setQ] = useState<QuoteResponse | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -21,7 +22,7 @@ export function QuotePreview({ suburbs }: { suburbs: string[] }) {
       setQ(
         await api<QuoteResponse>("POST", "/pricing/quote", {
           service: fd.get("service"),
-          suburb: fd.get("suburb") || undefined,
+          zoneId: fd.get("zoneId") || null,
           currency: fd.get("currency"),
           goodsMinor,
           priority: fd.get("priority") === "on",
@@ -46,9 +47,10 @@ export function QuotePreview({ suburbs }: { suburbs: string[] }) {
           </select>
         </div>
         <div>
-          <label className="label" htmlFor="psuburb">Suburb</label>
-          <input id="psuburb" name="suburb" className="field" list="preview-suburbs" defaultValue="Borrowdale" />
-          <datalist id="preview-suburbs">{suburbs.map((s) => <option key={s} value={s} />)}</datalist>
+          <label className="label" htmlFor="pzone">Zone</label>
+          <select id="pzone" name="zoneId" className="field">
+            {zones.map((z) => <option key={z.id} value={z.id}>{z.city} · {z.name}</option>)}
+          </select>
         </div>
         <div>
           <label className="label" htmlFor="pgoods">Groceries</label>

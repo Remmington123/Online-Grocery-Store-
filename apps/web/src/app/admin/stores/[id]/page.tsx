@@ -8,6 +8,7 @@ import { apiGet, requireRole } from "@/lib/api-server";
 import { when } from "@/lib/orders";
 import type { Statement } from "@/lib/merchant";
 import { ADMIN_NAV } from "../../nav";
+import { adminCityOptions } from "@/lib/cities";
 import { AddMemberForm, PayoutForm, StoreForm, type AdminStore } from "../store-form";
 
 export const metadata: Metadata = { title: "Store" };
@@ -17,7 +18,7 @@ type Row = AdminStore & { members: { user: { id: string; name: string; phone: st
 export default async function AdminStorePage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
   const me = await requireRole(["admin"], `/admin/stores/${id}`);
-  const [r, st, zones] = await Promise.all([apiGet<Row[]>("/admin/stores"), apiGet<Statement>(`/admin/stores/${id}/statement`), apiGet<{ suburbs: string[] }[]>("/pricing/zones")]);
+  const [r, st, zones] = await Promise.all([apiGet<Row[]>("/admin/stores"), apiGet<Statement>(`/admin/stores/${id}/statement`), adminCityOptions()]);
   const store = r.ok ? r.data.find((s) => s.id === id) : undefined;
   if (!store) notFound();
   const s = st.ok ? st.data : null;
@@ -31,7 +32,7 @@ export default async function AdminStorePage({ params }: { params: Promise<{ id:
         <Link className="text-sm text-emerald-800 underline" href={`/merchant?store=${store.id}`}>Open store dashboard</Link>
       </div>
       <div className="mt-5 grid gap-6 lg:grid-cols-[1fr_340px]">
-        <section className="card"><StoreForm store={store} suburbs={zones.ok ? zones.data.flatMap((z) => z.suburbs).sort() : []} /></section>
+        <section className="card"><StoreForm store={store} cities={zones} /></section>
         <aside className="space-y-4">
           <section className="card space-y-3">
             <h2 className="font-bold">Merchants</h2>

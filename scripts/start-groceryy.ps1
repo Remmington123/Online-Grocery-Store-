@@ -64,10 +64,32 @@ function Invoke-Step($what, $dir, [string[]]$nodeArgs) {
     } finally { Pop-Location }
 }
 
-# Already running? Just open it.
+$ApiSources = @((Join-Path $Api "src"), (Join-Path $Api "prisma\schema.prisma"), (Join-Path $Shared "src"))
+$WebSources = @((Join-Path $Web "src"), (Join-Path $Web "public"), (Join-Path $Web "next.config.ts"), (Join-Path $Web "package.json"), (Join-Path $Shared "src"))
+function Get-PortStart($port) {
+    $c = Get-NetTCPConnection -LocalPort $port -State Listen -ErrorAction SilentlyContinue | Select-Object -First 1
+    if (-not $c) { return [datetime]::MinValue }
+    try { (Get-Process -Id $c.OwningProcess).StartTime } catch { [datetime]::MinValue }
+}
+function Stop-Port($port) {
+    Get-NetTCPConnection -LocalPort $port -State Listen -ErrorAction SilentlyContinue |
+        ForEach-Object { Stop-Process -Id $_.OwningProcess -Force -ErrorAction SilentlyContinue }
+}
+
+# Already running? Restart anything whose code changed since it was built, otherwise just open it.
 if ((Test-Up "http://127.0.0.1:4000/health") -and (Test-Up "http://127.0.0.1:3000/")) {
-    Start-Process $Url
-    exit 0
+    # A server is out of date when its code (or its build) changed after it was started.
+    $apiOld = (Get-PortStart 4000) -lt (Get-Newest ($ApiSources + (Join-Path $Api "dist\main.js")))
+    $webOld = (Get-PortStart 3000) -lt (Get-Newest ($WebSources + (Join-Path $Web ".next\BUILD_ID")))
+    if (-not $apiOld -and -not $webOld) {
+        Start-Process $Url
+        exit 0
+    }
+    Write-Host ""
+    Write-Host "  Groceryy was updated: restarting with the new version..." -ForegroundColor Green
+    if ($apiOld) { Stop-Port 4000 }
+    if ($webOld) { Stop-Port 3000 }
+    Start-Sleep -Seconds 1
 }
 
 Write-Host ""
@@ -104,13 +126,13 @@ if (Test-Stale (Join-Path $Shared "dist\index.js") @((Join-Path $Shared "src")))
     Invoke-Step "Building shared code..." $Shared @((Join-Path $Root "node_modules\typescript\bin\tsc"), "-p", "tsconfig.json")
 }
 $apiUp = Test-Up "http://127.0.0.1:4000/health"
-if (-not $apiUp -and (Test-Stale (Join-Path $Api "dist\main.js") @((Join-Path $Api "src"), (Join-Path $Api "prisma\schema.prisma"), (Join-Path $Shared "dist")))) {
+if (-not $apiUp -and (Test-Stale (Join-Path $Api "dist\main.js") $ApiSources)) {
     Invoke-Step "Building the API..." $Api @($Prisma, "generate")
     Invoke-Step "Building the API..." $Api @((Join-Path $Root "node_modules\typescript\bin\tsc"), "-p", "tsconfig.build.json")
 }
 $webUp = Test-Up "http://127.0.0.1:3000/"
 $NextBin = Join-Path $Root "node_modules\next\dist\bin\next"
-if (-not $webUp -and (Test-Stale (Join-Path $Web ".next\BUILD_ID") @((Join-Path $Web "src"), (Join-Path $Web "public"), (Join-Path $Web "next.config.ts"), (Join-Path $Web "package.json"), (Join-Path $Shared "dist")))) {
+if (-not $webUp -and (Test-Stale (Join-Path $Web ".next\BUILD_ID") $WebSources)) {
     Invoke-Step "Building the website (a minute or two, only after code changes)..." $Web @($NextBin, "build")
 }
 

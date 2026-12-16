@@ -9,7 +9,7 @@ import { NotificationsService } from "../notifications/notifications.service";
 import type { AuthUser } from "../common/request";
 import type { Prisma } from "../generated/prisma/client";
 
-const publicStore = { id: true, name: true, slug: true, description: true, address: true, suburb: true, hours: true, phone: true } satisfies Prisma.StoreSelect;
+const publicStore = { id: true, name: true, slug: true, description: true, address: true, suburb: true, city: true, hours: true, phone: true } satisfies Prisma.StoreSelect;
 
 @Injectable()
 export class StoresService {
@@ -22,9 +22,15 @@ export class StoresService {
 
   // ------------------------------------------------------------------ customers browsing
 
-  async listActive(search?: string) {
+  /** Active stores in live cities; with a city, only that city's stores. */
+  async listActive(search?: string, city?: string) {
     const stores = await this.prisma.store.findMany({
-      where: { status: "ACTIVE", ...(search ? { name: { contains: search, mode: "insensitive" } } : {}) },
+      where: {
+        status: "ACTIVE",
+        cityRef: { active: true },
+        ...(city ? { city: { equals: city, mode: "insensitive" } } : {}),
+        ...(search ? { name: { contains: search, mode: "insensitive" } } : {}),
+      },
       orderBy: { name: "asc" },
       select: { ...publicStore, _count: { select: { products: { where: { active: true } } } } },
     });
@@ -117,7 +123,8 @@ export class StoresService {
   }
 
   async create(admin: AuthUser, input: z.output<typeof storeSchema>, ip?: string) {
-    const zone = await this.zoneFor(input.suburb);
+    input = { ...input, city: await this.knownCity(input.city) };
+    const zone = await this.zoneFor(input.suburb, input.city);
     let slug = slugify(input.name) || "store";
     if (await this.prisma.store.count({ where: { slug } })) slug = `${slug}-${slugify(input.suburb)}`;
     if (await this.prisma.store.count({ where: { slug } })) throw new ConflictException("A store with this name already exists in that suburb.");
@@ -132,7 +139,8 @@ export class StoresService {
   async update(admin: AuthUser, id: string, input: z.output<typeof storeSchema>, ip?: string) {
     const before = await this.prisma.store.findUnique({ where: { id } });
     if (!before) throw new NotFoundException();
-    const store = await this.prisma.store.update({ where: { id }, data: { ...input, zoneId: await this.zoneFor(input.suburb) } });
+    input = { ...input, city: await this.knownCity(input.city) };
+    const store = await this.prisma.store.update({ where: { id }, data: { ...input, zoneId: await this.zoneFor(input.suburb, input.city) } });
     await this.audit.log({
       actorId: admin.id, action: "store.update", entityType: "store", entityId: id,
       before: { status: before.status, commissionBp: before.commissionBp, name: before.name }, after: { status: store.status, commissionBp: store.commissionBp, name: store.name }, ip,
@@ -140,9 +148,16 @@ export class StoresService {
     return store;
   }
 
-  private async zoneFor(suburb: string) {
-    const zone = await this.prisma.zone.findFirst({ where: { active: true, suburbs: { has: suburb } } });
-    return zone?.id ?? null;
+  private async zoneFor(suburb: string, city: string) {
+    const zones = await this.prisma.zone.findMany({ where: { active: true, city } });
+    const s = suburb.trim().toLowerCase();
+    return zones.find((z) => z.suburbs.some((x) => x.toLowerCase() === s))?.id ?? null;
+  }
+
+  private async knownCity(city: string) {
+    const c = await this.prisma.city.findFirst({ where: { name: { equals: city.trim(), mode: "insensitive" } } });
+    if (!c) throw new BadRequestException(`Add ${city} on the Cities list first.`);
+    return c.name;
   }
 
   /** Give a merchant user access to a store. They must already hold the merchant role (granted under Users & roles). */

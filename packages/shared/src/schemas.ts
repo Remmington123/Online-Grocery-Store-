@@ -71,6 +71,14 @@ export const zoneSchema = z.object({
 });
 export type ZoneInput = z.infer<typeof zoneSchema>;
 
+/** A city Groceryy can serve. New cities start switched off until zones, fees and staff are ready. */
+export const citySchema = z.object({
+  name: z.string().trim().min(2).max(80).regex(/^[\p{L} .'-]+$/u, "Use letters only, e.g. Bulawayo"),
+  active: z.boolean().default(false),
+  sortOrder: z.number().int().min(0).max(1000).default(100),
+});
+export type CityInput = z.input<typeof citySchema>;
+
 export const fxRateSchema = z.object({
   rate: z.string().regex(/^\d+(\.\d{1,6})?$/, "Use a number like 26.75"),
 });

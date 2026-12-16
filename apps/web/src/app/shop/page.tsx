@@ -2,22 +2,42 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { ShopShell } from "@/components/shop-shell";
 import { apiGet, getMe } from "@/lib/api-server";
-import type { StoreCard } from "@/lib/shop";
+import type { LiveCity, StoreCard } from "@/lib/shop";
+import type { Address } from "../account/address-book";
 import { CartBar } from "./cart-bits";
 
 export const metadata: Metadata = { title: "Shop Online" };
 
-export default async function ShopPage({ searchParams }: { searchParams: Promise<{ q?: string }> }) {
-  const { q } = await searchParams;
-  const [me, r] = await Promise.all([getMe(), apiGet<StoreCard[]>(`/stores${q ? `?q=${encodeURIComponent(q)}` : ""}`)]);
+export default async function ShopPage({ searchParams }: { searchParams: Promise<{ q?: string; city?: string }> }) {
+  const sp = await searchParams;
+  const q = sp.q;
+  const [me, citiesRes] = await Promise.all([getMe(), apiGet<LiveCity[]>("/pricing/cities")]);
+  const cities = citiesRes.ok ? citiesRes.data : [];
+  // Which city: the one picked, else where the customer's first deliverable address is, else the first live city.
+  let city = cities.find((c) => c.name.toLowerCase() === sp.city?.toLowerCase())?.name;
+  if (!city && me) {
+    const a = await apiGet<Address[]>("/me/addresses");
+    const home = a.ok ? a.data.find((x) => x.zone) : undefined;
+    city = cities.find((c) => c.name === (home?.zone?.city ?? home?.city))?.name;
+  }
+  city ??= cities[0]?.name ?? "Harare";
+  const params = new URLSearchParams({ city, ...(q ? { q } : {}) });
+  const r = await apiGet<StoreCard[]>(`/stores?${params}`);
   const stores = r.ok ? r.data : [];
   return (
     <ShopShell me={me}>
       <h1 className="text-2xl font-bold">Shop Online</h1>
-      <p className="mt-1 text-stone-600">Order from registered Harare stores at their real prices. We deliver to your door.</p>
-      <form className="mt-4 flex max-w-md gap-2" action="/shop">
-        <input name="q" defaultValue={q} className="field" placeholder="Search stores" />
-        <button className="btn-ghost">Search</button>
+      <p className="mt-1 text-stone-600">Order from registered stores in {city} at their real prices. We deliver to your door.</p>
+      <form className="mt-4 flex max-w-xl flex-wrap gap-2" action="/shop">
+        {cities.length > 1 ? (
+          <select name="city" defaultValue={city} className="field w-auto" aria-label="City">
+            {cities.map((c) => <option key={c.name} value={c.name}>{c.name}</option>)}
+          </select>
+        ) : (
+          <input type="hidden" name="city" value={city} />
+        )}
+        <input name="q" defaultValue={q} className="field min-w-40 flex-1" placeholder="Search stores" />
+        <button className="btn-ghost">{cities.length > 1 ? "Show" : "Search"}</button>
       </form>
       <div className="mt-5 grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
         {stores.map((s) => (
@@ -31,7 +51,7 @@ export default async function ShopPage({ searchParams }: { searchParams: Promise
             </p>
           </Link>
         ))}
-        {stores.length === 0 && <p className="text-stone-500">{q ? "No stores match that search." : "No stores yet."}</p>}
+        {stores.length === 0 && <p className="text-stone-500">{q ? "No stores match that search." : `No stores in ${city} yet. Shop Anywhere works with any shop.`}</p>}
       </div>
       <section className="card mt-8 border-dashed">
         <h2 className="font-bold">Your store isn&apos;t here?</h2>

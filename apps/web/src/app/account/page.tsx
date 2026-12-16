@@ -5,6 +5,7 @@ import { PortalShell } from "@/components/portal-shell";
 import { StatusPill } from "@/components/order-bits";
 import { apiGet, requireRole } from "@/lib/api-server";
 import { SERVICE_LABELS, when, type OrderSummary } from "@/lib/orders";
+import type { LiveCity } from "@/lib/shop";
 import { AddressBook, type Address } from "./address-book";
 import { CreditCard } from "./credit-card";
 
@@ -14,12 +15,12 @@ export default async function AccountPage() {
   const me = await requireRole(["customer"], "/account");
   const [addresses, zones, orders, wallet, cashouts] = await Promise.all([
     apiGet<Address[]>("/me/addresses"),
-    apiGet<{ id: string; name: string; suburbs: string[] }[]>("/pricing/zones"),
+    apiGet<LiveCity[]>("/pricing/cities"),
     apiGet<OrderSummary[]>("/orders"),
     apiGet<{ balanceMinor: number }>("/me/wallet"),
     apiGet<Parameters<typeof CreditCard>[0]["cashouts"]>("/me/cashouts"),
   ]);
-  const suburbs = zones.ok ? zones.data.flatMap((z) => z.suburbs).sort() : [];
+  const cities = zones.ok ? zones.data : [];
   const list = orders.ok ? orders.data : [];
   const credit = wallet.ok ? wallet.data.balanceMinor : 0;
   return (
@@ -76,7 +77,7 @@ export default async function AccountPage() {
         </section>
         <div className="space-y-6">
           <CreditCard balanceMinor={credit} cashouts={cashouts.ok ? cashouts.data : []} phone={me.phone} />
-          <AddressBook initial={addresses.ok ? addresses.data : []} suburbs={suburbs} defaultName={me.name} defaultPhone={me.phone} />
+          <AddressBook initial={addresses.ok ? addresses.data : []} cities={cities} defaultName={me.name} defaultPhone={me.phone} />
         </div>
       </div>
     </PortalShell>

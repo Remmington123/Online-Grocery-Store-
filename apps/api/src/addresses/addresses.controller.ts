@@ -18,13 +18,13 @@ export class AddressesController {
     return this.prisma.address.findMany({
       where: { userId: me.id },
       orderBy: { createdAt: "asc" },
-      include: { zone: { select: { id: true, name: true } } },
+      include: { zone: { select: { id: true, name: true, city: true } } },
     });
   }
 
   @Post()
   async create(@Body() body: unknown, @CurrentUser() me: AuthUser) {
-    const data = parse(addressSchema, body);
+    const data = await this.normalise(parse(addressSchema, body));
     const zone = await this.pricing.zoneForSuburb(data.suburb, data.city);
     const address = await this.prisma.address.create({ data: { ...data, userId: me.id, zoneId: zone?.id ?? null } });
     const count = await this.prisma.address.count({ where: { userId: me.id } });
@@ -41,7 +41,7 @@ export class AddressesController {
   @Put(":id")
   async update(@Param("id", ParseUUIDPipe) id: string, @Body() body: unknown, @CurrentUser() me: AuthUser) {
     await this.own(id, me.id);
-    const data = parse(addressSchema, body);
+    const data = await this.normalise(parse(addressSchema, body));
     const zone = await this.pricing.zoneForSuburb(data.suburb, data.city);
     return this.prisma.address.update({ where: { id }, data: { ...data, zoneId: zone?.id ?? null } });
   }
@@ -51,6 +51,11 @@ export class AddressesController {
     await this.own(id, me.id);
     await this.prisma.address.delete({ where: { id } });
     return { ok: true };
+  }
+
+  /** Known cities get their official spelling ("bulawayo" -> "Bulawayo"); others are kept as typed. */
+  private async normalise<T extends { city: string }>(data: T): Promise<T> {
+    return { ...data, city: (await this.pricing.cityName(data.city)) ?? data.city };
   }
 
   private async own(id: string, userId: string) {

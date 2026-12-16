@@ -27,14 +27,15 @@ function last30Days() {
   return { from: ymd(new Date(now.getTime() - 29 * 86_400_000)), to: ymd(now) };
 }
 
-export default async function ReportsPage({ searchParams }: { searchParams: Promise<{ from?: string; to?: string }> }) {
+export default async function ReportsPage({ searchParams }: { searchParams: Promise<{ from?: string; to?: string; city?: string }> }) {
   const me = await requireRole(["admin"], "/admin/reports");
   const sp = await searchParams;
   const fallback = last30Days();
   const to = sp.to ?? fallback.to;
   const from = sp.from ?? fallback.from;
-  const qs = `from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}`;
-  const r = await apiGet<Report>(`/admin/reports?${qs}`);
+  const city = sp.city || "";
+  const qs = new URLSearchParams({ from, to, ...(city ? { city } : {}) }).toString();
+  const [r, cities] = await Promise.all([apiGet<Report>(`/admin/reports?${qs}`), apiGet<{ name: string; zones: number }[]>("/admin/pricing/cities")]);
   const rep = r.ok ? r.data : null;
   const peak = rep ? Math.max(1, ...rep.daily.map((d) => d.orders)) : 1;
   return (
@@ -43,6 +44,13 @@ export default async function ReportsPage({ searchParams }: { searchParams: Prom
       <form className="mt-4 flex flex-wrap items-end gap-3">
         <div><label className="label" htmlFor="from">From</label><input id="from" name="from" type="date" className="field" defaultValue={from} /></div>
         <div><label className="label" htmlFor="to">To</label><input id="to" name="to" type="date" className="field" defaultValue={to} /></div>
+        <div>
+          <label className="label" htmlFor="city">City</label>
+          <select id="city" name="city" className="field" defaultValue={city}>
+            <option value="">All of Zimbabwe</option>
+            {(cities.ok ? cities.data : []).filter((c) => c.zones > 0).map((c) => <option key={c.name} value={c.name}>{c.name}</option>)}
+          </select>
+        </div>
         <button className="btn-primary">Show</button>
         <a className="btn-ghost" href={`/api/admin/reports/orders.csv?${qs}`}>Download orders (CSV)</a>
         <a className="btn-ghost" href={`/api/admin/reports/ledger.csv?${qs}`}>Download ledger (CSV)</a>
@@ -106,7 +114,7 @@ export default async function ReportsPage({ searchParams }: { searchParams: Prom
               </tbody></table>
             </section>
           )}
-          <p className="mt-4 text-xs text-stone-500">Money is in USD. Delivered goods total {usd(rep.delivered.goodsMinor)}; {usd(rep.delivered.creditedMinor)} was returned to customers as credit.</p>
+          <p className="mt-4 text-xs text-stone-500">{city ? `${city} only: money counts postings tied to ${city} orders. ` : ""}Money is in USD. Delivered goods total {usd(rep.delivered.goodsMinor)}; {usd(rep.delivered.creditedMinor)} was returned to customers as credit.</p>
         </>
       )}
     </PortalShell>

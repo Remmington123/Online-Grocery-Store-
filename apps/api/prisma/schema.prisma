@@ -195,6 +195,7 @@ model Zone {
   addresses Address[]
   feeRules  FeeRule[]
   staff     StaffProfile[]
+  cityRef   City           @relation(fields: [city], references: [name], onUpdate: Cascade)
 
   @@unique([city, name])
   @@map("zones")
@@ -709,6 +710,8 @@ model Store {
   address      String
   suburb       String
   zoneId       String?     @map("zone_id") @db.Uuid
+  /// The city this store serves; customers only see stores in their own city.
+  city         String      @default("Harare")
   phone        String?
   hours        String?
   status       StoreStatus @default(PENDING)
@@ -722,8 +725,10 @@ model Store {
   orders   Order[]
   payouts  MerchantPayout[]
   requests StoreRequest[]
+  cityRef  City             @relation(fields: [city], references: [name], onUpdate: Cascade)
 
   @@index([status])
+  @@index([city, status])
   @@map("stores")
 }
 
@@ -837,4 +842,20 @@ model Rating {
   @@unique([orderId, target])
   @@index([target, targetId])
   @@map("ratings")
+}
+
+// ================================================================ cities
+
+/// Cities Groceryy can serve. A city goes live (active) once it has delivery zones, fees and staff,
+/// so the business can launch one city at a time.
+model City {
+  name      String   @id
+  active    Boolean  @default(false)
+  sortOrder Int      @default(100) @map("sort_order")
+  createdAt DateTime @default(now()) @map("created_at")
+
+  zones  Zone[]
+  stores Store[]
+
+  @@map("cities")
 }
